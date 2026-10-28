@@ -35,7 +35,7 @@ module.exports = (sequelize, DataTypes) => {
       }
     },
     code_subject: { 
-      type: DataTypes.STRING(20), 
+      type: DataTypes.STRING(50), 
       allowNull: false,
       field: 'pesub_cd',
     },

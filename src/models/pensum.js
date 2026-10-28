@@ -17,7 +17,7 @@ module.exports = (sequelize, DataTypes) => {
       }
     },
     name_pensum: { 
-      type: DataTypes.STRING(50), 
+      type: DataTypes.STRING(100), 
       allowNull: false,
       field: 'pensu_nm',
     },

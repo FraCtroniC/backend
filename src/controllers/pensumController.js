@@ -80,11 +80,15 @@ exports.create = async (req, res, next) => {
   try {
     const { id_career, name_pensum, resolution_date, is_active } = req.body;
     
+    const parsedDate = resolution_date && typeof resolution_date === 'string' && resolution_date.trim() 
+      ? resolution_date.trim() 
+      : null;
+
     const newItem = await Pensum.create({ 
       id_career, 
       name_pensum, 
-      resolution_date, 
-      is_active 
+      resolution_date: parsedDate, 
+      is_active: is_active !== undefined ? Boolean(is_active) : true 
     });
     
     await logActivity(req, {

@@ -24,8 +24,13 @@ module.exports = (sequelize, DataTypes) => {
       field: 'caree_ts',
       validate: {
         min: 1,
-        max: 15
+        max: 20
       }
+    },
+    academic_regime: { 
+      type: DataTypes.STRING(20), 
+      defaultValue: 'Semestral',
+      field: 'caree_rg',
     },
     is_active: { 
       type: DataTypes.BOOLEAN, 

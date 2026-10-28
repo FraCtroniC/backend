@@ -10,18 +10,28 @@ module.exports = (sequelize, DataTypes) => {
     name_semester: {
       type: DataTypes.STRING(30),
       allowNull: false,
-      unique: true,
       field: 'semes_nm',
     },
     number_semester: {
       type: DataTypes.INTEGER,
       allowNull: false,
-      unique: true,
       field: 'semes_nr',
+    },
+    type_term: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      defaultValue: 'Semestre',
+      field: 'semes_tp',
     },
   }, {
     tableName: 'tm_semes',
     timestamps: false,
+    indexes: [
+      {
+        unique: true,
+        fields: ['semes_nr', 'semes_tp'],
+      },
+    ],
   });
 
   return Semester;

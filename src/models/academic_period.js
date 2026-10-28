@@ -35,6 +35,12 @@ module.exports = (sequelize, DataTypes) => {
       defaultValue: 'Planificacion',
       field: 'perio_st',
     },
+    period_type: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      defaultValue: 'Semestral',
+      field: 'perio_tp',
+    },
   }, {
     tableName: 'tm_perio',
     timestamps: false,

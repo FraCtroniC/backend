@@ -3,10 +3,10 @@ const { Op } = require('sequelize');
 const { logActivity } = require('../utils/auditLogger');
 const cacheService = require('../services/cacheService');
 
-// 1. Listar todas las aulas con filtros opcionales
+// 1. Listar todas las aulas con filtros opcionales y paginación opcional
 exports.list = async (req, res, next) => {
   try {
-    const { status, building, classroom_type, search } = req.query;
+    const { status, building, classroom_type, search, page, limit } = req.query;
     const where = {};
 
     if (status && status !== 'Todos') {
@@ -26,6 +26,32 @@ exports.list = async (req, res, next) => {
         { building: { [Op.iLike]: q } },
         { resources: { [Op.iLike]: q } }
       ];
+    }
+
+    if (page || limit) {
+      const pageNum = parseInt(page) || 1;
+      const limitNum = parseInt(limit) || 6;
+      const offset = (pageNum - 1) * limitNum;
+
+      const { count, rows } = await Classroom.findAndCountAll({
+        where,
+        limit: limitNum,
+        offset,
+        order: [
+          ['building', 'ASC'],
+          ['name_classroom', 'ASC']
+        ]
+      });
+
+      return res.json({
+        data: rows,
+        meta: {
+          totalItems: count,
+          totalPages: Math.ceil(count / limitNum),
+          currentPage: pageNum,
+          limit: limitNum
+        }
+      });
     }
 
     const classrooms = await Classroom.findAll({

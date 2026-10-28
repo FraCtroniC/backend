@@ -4,7 +4,14 @@ const cacheService = require('../services/cacheService');
 
 exports.list = async (req, res, next) => {
   try {
-    const items = await Semester.findAll({ order: [['number_semester', 'ASC']] });
+    const where = {};
+    if (req.query.type) {
+      where.type_term = req.query.type;
+    }
+    const items = await Semester.findAll({ 
+      where,
+      order: [['type_term', 'ASC'], ['number_semester', 'ASC']] 
+    });
     res.json(items);
   } catch (err) {
     next(err);

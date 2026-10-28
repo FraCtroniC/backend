@@ -31,13 +31,14 @@ exports.get = async (req, res, next) => {
 // 3. Crear nueva carrera (POST)
 exports.create = async (req, res, next) => {
   try {
-    const { code_career, name_career, total_semesters, is_active } = req.body;
+    const { code_career, name_career, total_semesters, is_active, academic_regime } = req.body;
     
     const newItem = await Career.create({ 
       code_career, 
       name_career, 
       total_semesters, 
-      is_active 
+      is_active,
+      academic_regime: academic_regime || 'Semestral'
     });
     
     await logActivity(req, {
@@ -62,13 +63,14 @@ exports.update = async (req, res, next) => {
       return res.status(404).json({ message: 'Carrera no encontrada' });
     }
 
-    const { code_career, name_career, total_semesters, is_active } = req.body;
+    const { code_career, name_career, total_semesters, is_active, academic_regime } = req.body;
 
     await item.update({ 
       code_career, 
       name_career, 
       total_semesters, 
-      is_active 
+      is_active,
+      academic_regime: academic_regime !== undefined ? academic_regime : item.academic_regime
     });
 
     await logActivity(req, {

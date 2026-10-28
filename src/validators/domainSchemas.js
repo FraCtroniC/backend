@@ -177,6 +177,7 @@ const academicPeriodBaseSchema = z
     end_date: isoDate,
     enrollment_status: enrollmentStatusSchema,
     period_status: periodStatusSchema,
+    period_type: z.string().trim().max(20).optional(),
   })
   .strict();
 
@@ -328,6 +329,7 @@ const careerCreateSchema = z
     code_career: z.string().trim().min(2).max(20),
     name_career: z.string().trim().min(3).max(100),
     total_semesters: z.coerce.number().int().min(1).max(20),
+    academic_regime: z.enum(['Semestral', 'Trimestral', 'Anual']).optional(),
     is_active: z.boolean().optional(),
   })
   .strict();
@@ -401,9 +403,9 @@ const teacherUpdateSchema = z
 const pensumCreateSchema = z
   .object({
     id_career: positiveInt,
-    name_pensum: z.string().trim().min(3).max(50),
-    resolution_date: isoDate.optional(),
-    is_active: z.boolean(),
+    name_pensum: z.string().trim().min(3).max(100),
+    resolution_date: z.union([isoDate, z.literal(''), z.null()]).optional().nullable(),
+    is_active: z.boolean().optional().default(true),
   })
   .strict();
 
@@ -417,9 +419,9 @@ const pensumSubjectCreateSchema = z
   .object({
     id_pensum: positiveInt,
     id_subject: positiveInt,
-    id_semester: z.coerce.number().int().min(1).max(20).optional(),
-    semester: z.coerce.number().int().min(1).max(20).optional(),
-    code_subject: z.string().trim().min(2).max(20),
+    id_semester: z.coerce.number().int().min(1).max(100).optional(),
+    semester: z.coerce.number().int().min(1).max(100).optional(),
+    code_subject: z.string().trim().min(2).max(50),
   })
   .strict()
   .transform((value) => ({

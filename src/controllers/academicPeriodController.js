@@ -1,4 +1,5 @@
 const { AcademicPeriod, AuditLog, Section, Registration } = require('../models');
+const { Op } = require('sequelize');
 const { logActivity } = require('../utils/auditLogger');
 const NotificationService = require('../services/notificationService');
 const cacheService = require('../services/cacheService');
@@ -18,9 +19,12 @@ exports.list = async (req, res, next) => {
 // 2. Obtener el período activo
 exports.getActive = async (req, res, next) => {
   try {
-    const activePeriod = await AcademicPeriod.findOne({
-      where: { period_status: 'Activo' }
-    });
+    const { type } = req.query;
+    const where = { period_status: 'Activo' };
+    if (type) {
+      where.period_type = type;
+    }
+    const activePeriod = await AcademicPeriod.findOne({ where });
     if (!activePeriod) {
       return res.status(404).json({ message: 'No hay un período académico activo' });
     }
@@ -44,13 +48,21 @@ exports.get = async (req, res, next) => {
 // 3. Crear periodo (Ej: "2026-I")
 exports.create = async (req, res, next) => {
   try {
-    const { name_period, start_date, end_date, enrollment_status, period_status } = req.body;
+    const { name_period, start_date, end_date, enrollment_status, period_status, period_type } = req.body;
+    const targetType = period_type || 'Semestral';
     
-    // Validar si ya hay un período activo
+    // Validar si ya hay un período activo para este régimen específico
     if (period_status === 'Activo') {
-      const activePeriod = await AcademicPeriod.findOne({ where: { period_status: 'Activo' } });
+      const activePeriod = await AcademicPeriod.findOne({ 
+        where: { 
+          period_status: 'Activo',
+          period_type: targetType
+        } 
+      });
       if (activePeriod) {
-        return res.status(400).json({ message: `Ya existe un período activo (${activePeriod.name_period}). Debe culminarlo antes de iniciar otro.` });
+        return res.status(400).json({ 
+          message: `Ya existe un período activo para el régimen ${targetType} (${activePeriod.name_period}). Debe culminarlo antes de iniciar otro período ${targetType}.` 
+        });
       }
     }
 
@@ -62,7 +74,8 @@ exports.create = async (req, res, next) => {
       start_date,
       end_date,
       enrollment_status: finalEnrollmentStatus,
-      period_status
+      period_status,
+      period_type: targetType
     });
     
     // Log creation in audit logs
@@ -70,13 +83,13 @@ exports.create = async (req, res, next) => {
       action: 'CREATE',
       tableAffected: 'Período Académico',
       recordId: item.id_period,
-      newValue: `Creado el período académico ${name_period}`
+      newValue: `Creado el período académico ${name_period} (${targetType})`
     });
 
     await cacheService.invalidateTag('periods');
 
     if (item.period_status === 'Activo') {
-      await NotificationService.notifyAllUsers('Nuevo Período Académico', `¡El período académico ${item.name_period} ahora está Activo!`, 'success');
+      await NotificationService.notifyAllUsers('Nuevo Período Académico', `¡El período académico ${item.name_period} (${targetType}) ahora está Activo!`, 'success');
     }
 
     res.status(201).json(item);
@@ -90,34 +103,49 @@ exports.update = async (req, res, next) => {
   try {
     const item = await AcademicPeriod.findByPk(req.params.id);
     if (!item) return res.status(404).json({ message: 'Periodo no encontrado' });
-    const { period_status, enrollment_status } = req.body;
+    const { period_status, enrollment_status, period_type } = req.body;
+    const targetType = period_type || item.period_type || 'Semestral';
+    const targetStatus = period_status || item.period_status;
+    const isActivating = (targetStatus === 'Activo' && (item.period_status !== 'Activo' || (period_type && period_type !== item.period_type)));
 
-    // Validar si ya hay un período activo distinto a este
-    if (period_status === 'Activo' && item.period_status !== 'Activo') {
-      const activePeriod = await AcademicPeriod.findOne({ where: { period_status: 'Activo' } });
-      if (activePeriod && activePeriod.id_period !== item.id_period) {
-        return res.status(400).json({ message: `Ya existe un período activo (${activePeriod.name_period}). Debe culminarlo antes de activar este.` });
+    // Validar si ya hay un período activo para este régimen distinto a este
+    if (isActivating) {
+      const activePeriod = await AcademicPeriod.findOne({ 
+        where: { 
+          period_status: 'Activo',
+          period_type: targetType,
+          id_period: { [Op.ne]: item.id_period }
+        } 
+      });
+      if (activePeriod) {
+        return res.status(400).json({ 
+          message: `Ya existe un período activo para el régimen ${targetType} (${activePeriod.name_period}). Debe culminarlo antes de activar este.` 
+        });
       }
     }
 
-    const finalEnrollmentStatus = period_status === 'Culminado' ? 'Cerrada' : (enrollment_status || item.enrollment_status);
+    const finalEnrollmentStatus = targetStatus === 'Culminado' ? 'Cerrada' : (enrollment_status || item.enrollment_status);
 
     const oldName = item.name_period;
     const oldStatus = item.period_status;
-    await item.update({ ...req.body, enrollment_status: finalEnrollmentStatus });
+    await item.update({ 
+      ...req.body, 
+      period_type: targetType,
+      enrollment_status: finalEnrollmentStatus 
+    });
 
     // Log update in audit logs
     await logActivity(req, {
       action: 'UPDATE',
       tableAffected: 'Período Académico',
       recordId: item.id_period,
-      newValue: `Modificado el período académico ${oldName}. Estatus: ${item.period_status}, Inscripción: ${item.enrollment_status}`
+      newValue: `Modificado el período académico ${oldName}. Estatus: ${item.period_status}, Inscripción: ${item.enrollment_status}, Régimen: ${item.period_type}`
     });
 
     await cacheService.invalidateTag('periods');
 
     if (item.period_status === 'Activo' && oldStatus !== 'Activo') {
-      await NotificationService.notifyAllUsers('Nuevo Período Académico', `¡El período académico ${item.name_period} ahora está Activo!`, 'success');
+      await NotificationService.notifyAllUsers('Nuevo Período Académico', `¡El período académico ${item.name_period} (${targetType}) ahora está Activo!`, 'success');
     }
 
     res.json(item);

@@ -20,6 +20,7 @@ function toSafeUser(userInstance) {
 
   if (user.Student) {
     user.career = user.Student.Career?.name_career || '';
+    user.academic_regime = user.Student.Career?.academic_regime || 'Semestral';
     user.id_student = user.Student.id_student;
     user.id_career = user.Student.id_career;
     user.id_semester = user.Student.id_semester;

@@ -35,7 +35,7 @@ exports.getAdminDashboard = async (req, res, next) => {
     const data = await cacheService.remember(
       `dashboard:admin:${userId}`,
       120,
-      ['students', 'sections', 'teachers', 'registrations', 'users', 'periods', 'grades', 'preregistrations'],
+      ['students', 'sections', 'teachers', 'registrations', 'users', 'periods', 'grades', 'preregistrations', 'careers', 'pensum'],
       async () => {
         const activeStudents = await Student.count({ where: { status: 'Regular' } });
         const sectionsCount = await Section.count();
@@ -52,7 +52,7 @@ exports.getAdminDashboard = async (req, res, next) => {
         const logs = await AuditLog.findAll({
           limit: 15,
           order: [['created_at', 'DESC']],
-          include: [{ model: User, attributes: ['first_name', 'first_lastname', 'username'] }]
+          include: [{ model: User, attributes: ['first_name', 'first_lastname', 'username'], required: false }]
         });
 
         let recentActivity = [];
@@ -93,28 +93,50 @@ exports.getAdminDashboard = async (req, res, next) => {
         const sectionsWithoutTeacher = await Section.count({ where: { id_teacher: null } });
         const pendingGradesConfirmations = await RegistrationDetail.count({ where: { grade_status: 'Cargando' } });
 
-        let periodInfo = null;
-        const activePeriod = await AcademicPeriod.findOne({ where: { period_status: 'Activo' } });
-        if (activePeriod) {
-          const start = new Date(activePeriod.start_date);
-          const end = new Date(activePeriod.end_date);
-          const today = new Date();
+        const allActivePeriods = await AcademicPeriod.findAll({ 
+          where: { period_status: 'Activo' },
+          order: [['period_type', 'ASC'], ['id_period', 'DESC']]
+        });
+        
+        const today = new Date();
+        const oneDay = 24 * 60 * 60 * 1000;
+        const activePeriodsList = allActivePeriods.map(p => {
+          const start = new Date(p.start_date);
+          const end = new Date(p.end_date);
           const totalTime = end - start;
           const passedTime = today - start;
           let percentage = 0;
           if (totalTime > 0) {
             percentage = Math.min(100, Math.max(0, Math.round((passedTime / totalTime) * 100)));
           }
-          const oneDay = 24 * 60 * 60 * 1000;
           const daysRemaining = Math.max(0, Math.round((end - today) / oneDay));
-          periodInfo = {
-            name: activePeriod.name_period,
-            startDate: activePeriod.start_date,
-            endDate: activePeriod.end_date,
+          return {
+            id: p.id_period,
+            name: p.name_period,
+            startDate: p.start_date,
+            endDate: p.end_date,
             percentage,
             daysRemaining,
-            status: activePeriod.period_status
+            status: p.period_status,
+            type: p.period_type || 'Semestral'
           };
+        });
+
+        let periodInfo = activePeriodsList[0] || null;
+        if (!periodInfo) {
+          const fallbackPeriod = await AcademicPeriod.findOne({ order: [['id_period', 'DESC']] });
+          if (fallbackPeriod) {
+            periodInfo = {
+              id: fallbackPeriod.id_period,
+              name: fallbackPeriod.name_period,
+              startDate: fallbackPeriod.start_date,
+              endDate: fallbackPeriod.end_date,
+              percentage: 0,
+              daysRemaining: 0,
+              status: fallbackPeriod.period_status,
+              type: fallbackPeriod.period_type || 'Semestral'
+            };
+          }
         }
 
         return {
@@ -131,7 +153,8 @@ exports.getAdminDashboard = async (req, res, next) => {
             sectionsWithoutTeacher: sectionsWithoutTeacher || 0,
             gradesConfirmations: pendingGradesConfirmations || 0
           },
-          periodInfo
+          periodInfo,
+          activePeriods: activePeriodsList
         };
       }
     );
