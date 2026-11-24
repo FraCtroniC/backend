@@ -152,8 +152,13 @@ async function completePasswordReset({
     throw error;
   }
 
+  const existingPermissions = Array.isArray(user.permissions)
+    ? user.permissions.filter((p) => p !== 'system:must_change_password')
+    : null;
+
   await user.update({
     password_hash: hashPassword(newPassword),
+    permissions: existingPermissions && existingPermissions.length > 0 ? existingPermissions : null,
   });
 
   return {

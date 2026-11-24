@@ -116,6 +116,12 @@ router.put(
   validateZod({ body: profileUpdateSchema }),
   authController.profileUpdate
 );
+router.put(
+  '/profile',
+  requireAuth,
+  validateZod({ body: profileUpdateSchema }),
+  authController.profileUpdate
+);
 router.post(
   '/change-password',
   requireAuth,

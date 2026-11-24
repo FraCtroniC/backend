@@ -409,7 +409,7 @@ exports.update = async (req, res, next) => {
         const lastFour = docDigits.slice(-4) || '1234';
         rawPassword = `${cleanLastnameCap}*${lastFour}`;
 
-        // Crear cuenta de usuario
+        // Crear cuenta de usuario (con flag obligatorio de cambio de contraseña temporal)
         user = await User.create({
           id_role: 3, // Estudiante
           document_id: formattedDocId,
@@ -423,6 +423,7 @@ exports.update = async (req, res, next) => {
           phone: item.phone,
           date_birth: item.birth_date,
           status: 'Activo',
+          permissions: ['system:must_change_password'],
           created_at: new Date(),
           updated_at: new Date()
         });

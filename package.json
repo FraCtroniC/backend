@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node --test",
+    "test": "node --test test/authSchemas.test.js test/passwordRecoveryService.test.js test/sgumsCajaBlancaYCajaNegra.test.js",
     "postinstall": "patch-package"
   },
   "dependencies": {

@@ -34,25 +34,72 @@ function mapLegacyNameFields(value) {
   return mapped;
 }
 
+const personNameRegex = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s'-]+$/;
+const personNameSchema = z.string().trim()
+  .min(2, { message: 'Debe tener al menos 2 letras' })
+  .max(30, { message: 'No puede exceder 30 letras' })
+  .regex(personNameRegex, { message: 'Solo puede contener letras y espacios' });
+
+const optionalPersonNameSchema = z.string().trim()
+  .max(30, { message: 'No puede exceder 30 letras' })
+  .refine((val) => !val || (val.length >= 2 && personNameRegex.test(val)), {
+    message: 'Debe tener entre 2 y 30 letras y no incluir números ni símbolos',
+  })
+  .optional();
+
+const phoneSchema = z.string().trim()
+  .max(25)
+  .refine((val) => {
+    if (!val) return true;
+    const digits = val.replace(/\D/g, '');
+    return digits.length >= 10 && digits.length <= 11;
+  }, { message: 'El teléfono debe contener solo números y tener entre 10 y 11 dígitos' });
+
+function isAtLeastMinAge(dateStr, minAge = 17) {
+  if (!dateStr) return true;
+  const clean = String(dateStr).split('T')[0];
+  const parts = clean.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return false;
+  const [birthYear, birthMonth, birthDay] = parts;
+  if (birthYear < 1920) return false;
+  const today = new Date();
+  let age = today.getFullYear() - birthYear;
+  const monthDiff = (today.getMonth() + 1) - birthMonth;
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDay)) {
+    age--;
+  }
+  return age >= minAge;
+}
+
+const optionalBirthDateSchema = z.string().optional().or(z.null()).refine(
+  (val) => !val || isAtLeastMinAge(val, 17),
+  { message: 'La persona debe tener al menos 17 años de edad' }
+);
+
+const requiredBirthDateSchema = isoDate.refine(
+  (val) => isAtLeastMinAge(val, 17),
+  { message: 'El aspirante debe tener al menos 17 años de edad' }
+);
+
 const userBaseNameSchema = {
-  first_name: z.string().trim().min(1).max(50).optional(),
-  second_name: z.string().trim().max(50).optional(),
-  first_lastname: z.string().trim().min(1).max(50).optional(),
-  second_lastname: z.string().trim().max(50).optional(),
-  name: z.string().trim().min(1).max(50).optional(),
-  lastname: z.string().trim().min(1).max(50).optional(),
+  first_name: personNameSchema.optional(),
+  second_name: optionalPersonNameSchema,
+  first_lastname: personNameSchema.optional(),
+  second_lastname: optionalPersonNameSchema,
+  name: personNameSchema.optional(),
+  lastname: personNameSchema.optional(),
 };
 
 const userCreateSchema = z
   .object({
     id_role: positiveInt.optional(),
     document_id: z.string().trim().min(3).max(25),
-    username: z.string().trim().min(3).max(50).optional(),
+    username: z.string().trim().min(3).max(30).optional(),
     password_hash: passwordSchema.optional(),
     ...userBaseNameSchema,
-    email: z.string().trim().email(),
-    phone: z.string().trim().max(25).optional(),
-    date_birth: z.string().optional().or(z.null()),
+    email: z.string().trim().max(100).email(),
+    phone: phoneSchema.optional(),
+    date_birth: optionalBirthDateSchema,
     status: userStatusSchema.optional(),
     career: z.string().optional().nullable(),
     academic_grade: z.string().optional().nullable(),
@@ -83,13 +130,13 @@ const userCreateSchema = z
 const userUpdateSchema = z
   .object({
     id_role: positiveInt.optional(),
-    username: z.string().trim().min(3).max(50).optional(),
+    username: z.string().trim().min(3).max(30).optional(),
     password_hash: passwordSchema.optional(),
     password: passwordSchema.optional(),
     ...userBaseNameSchema,
-    email: z.string().trim().email().optional().nullable(),
-    phone: z.string().trim().max(25).optional(),
-    date_birth: z.string().optional().or(z.null()),
+    email: z.string().trim().max(100).email().optional().nullable(),
+    phone: phoneSchema.optional(),
+    date_birth: optionalBirthDateSchema,
     status: userStatusSchema.optional(),
     career: z.string().trim().optional(),
     academic_grade: z.string().trim().optional(),
@@ -232,12 +279,12 @@ const authRegisterSchema = z
   .object({
     id_role: positiveInt.optional(),
     document_id: z.string().trim().min(3).max(25),
-    username: z.string().trim().min(3).max(50).optional(),
+    username: z.string().trim().min(3).max(30).optional(),
     password: passwordSchema.optional(),
     ...userBaseNameSchema,
-    email: z.string().trim().email(),
-    date_birth: z.string().optional().or(z.null()),
-    phone: z.string().trim().max(25).optional(),
+    email: z.string().trim().max(100).email(),
+    date_birth: optionalBirthDateSchema,
+    phone: phoneSchema.optional(),
     status: userStatusSchema.optional(),
     career: z.string().optional().nullable(),
     academic_grade: z.string().optional().nullable(),
@@ -267,16 +314,17 @@ const authRegisterSchema = z
 
 const authLoginSchema = z
   .object({
-    email: z.string().trim().email(),
-    password: z.string().min(6).max(100),
+    email: z.string().trim().min(1, { message: 'El usuario o correo es obligatorio' }).max(100),
+    password: z.string().min(1, { message: 'La contraseña es obligatoria' }).max(100),
   })
   .strict();
 
 const profileUpdateSchema = z
   .object({
-    email: z.string().trim().email().optional(),
+    email: z.string().trim().max(100).email().optional(),
     ...userBaseNameSchema,
-    phone: z.string().trim().max(25).optional(),
+    phone: phoneSchema.optional(),
+    date_birth: optionalBirthDateSchema,
   })
   .strict()
   .transform(mapLegacyNameFields)
@@ -324,27 +372,50 @@ const changePasswordSchema = z
     }
   });
 
-const careerCreateSchema = z
+const careerBaseSchema = z
   .object({
-    code_career: z.string().trim().min(2).max(20),
-    name_career: z.string().trim().min(3).max(100),
-    total_semesters: z.coerce.number().int().min(1).max(20),
+    code_career: z.string().trim().min(2).max(15),
+    name_career: z.string().trim().min(3).max(50).regex(personNameRegex, {
+      message: 'El nombre de la carrera solo puede contener letras y espacios',
+    }),
+    total_semesters: z.coerce.number().int().refine((v) => v === 8 || v === 12, {
+      message: 'La cantidad de períodos debe ser 8 o 12',
+    }),
     academic_regime: z.enum(['Semestral', 'Trimestral', 'Anual']).optional(),
     is_active: z.boolean().optional(),
   })
   .strict();
 
-const careerUpdateSchema = careerCreateSchema
+const careerCreateSchema = careerBaseSchema.superRefine((val, ctx) => {
+  if (val.academic_regime === 'Trimestral' && val.total_semesters !== 12) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['total_semesters'],
+      message: 'Para régimen Trimestral la duración debe ser de 12 trimestres',
+    });
+  }
+});
+
+const careerUpdateSchema = careerBaseSchema
   .partial()
   .refine((value) => Object.keys(value).length > 0, {
     message: 'Debe enviar al menos un campo para actualizar',
+  })
+  .superRefine((val, ctx) => {
+    if (val.academic_regime === 'Trimestral' && val.total_semesters !== undefined && val.total_semesters !== 12) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['total_semesters'],
+        message: 'Para régimen Trimestral la duración debe ser de 12 trimestres',
+      });
+    }
   });
 
 const subjectCreateSchema = z
   .object({
-    code_subject: z.string().trim().min(2).max(20),
+    code_subject: z.string().trim().min(2).max(15),
     name_subject: z.string().trim().min(3).max(100),
-    credit_units: z.coerce.number().int().min(1).max(20),
+    credit_units: z.coerce.number().int().min(1).max(10),
     id_pensum: z.coerce.number().int().positive().optional(),
     id_semester: z.coerce.number().int().positive().optional(),
     id_prerequisite_pensum_subject: z.coerce.number().int().positive().optional(),
@@ -366,7 +437,7 @@ const sectionCreateSchema = z
     id_teacher: positiveInt.optional(),
     id_career: positiveInt,
     section_code: z.string().trim().min(1).max(10),
-    quota_max: z.coerce.number().int().min(1).max(200),
+    quota_max: z.coerce.number().int().min(1).max(100),
     classroom: z.string().trim().min(1).max(50).optional(),
     schedule_info: z.string().trim().max(100).optional(),
   })
@@ -559,16 +630,16 @@ const parishUpdateSchema = parishCreateSchema.partial().refine((value) => Object
 
 const preRegistrationCreateSchema = z
   .object({
-    first_name: z.string().trim().min(1).max(50),
-    second_name: z.string().trim().max(50).optional(),
-    first_lastname: z.string().trim().min(1).max(50),
-    second_lastname: z.string().trim().max(50).optional(),
+    first_name: personNameSchema,
+    second_name: optionalPersonNameSchema,
+    first_lastname: personNameSchema,
+    second_lastname: optionalPersonNameSchema,
     nationality: z.string().trim().min(1).max(20),
     document_type: z.string().trim().length(1),
-    document_id: z.string().trim().min(3).max(25),
-    birth_date: isoDate,
-    email: z.string().trim().email(),
-    phone: z.string().trim().min(7).max(20),
+    document_id: z.string().trim().min(6).max(15),
+    birth_date: requiredBirthDateSchema,
+    email: z.string().trim().max(100).email(),
+    phone: phoneSchema,
     id_state: positiveInt,
     id_municipality: positiveInt,
     id_parish: positiveInt,

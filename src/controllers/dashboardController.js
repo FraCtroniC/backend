@@ -60,7 +60,10 @@ exports.getAdminDashboard = async (req, res, next) => {
           recentActivity = logs.map(log => {
             let title = 'Acción del sistema';
             let color = '#ffd100';
-            if (log.action.toLowerCase().includes('create') || log.action.toLowerCase().includes('crear')) {
+            if (log.action.toLowerCase().includes('export') || log.action.toLowerCase().includes('backup')) {
+              title = 'Respaldo de Base de Datos';
+              color = '#10b981';
+            } else if (log.action.toLowerCase().includes('create') || log.action.toLowerCase().includes('crear')) {
               title = `Creación de ${log.table_affected}`;
               color = '#22c55e';
             } else if (log.action.toLowerCase().includes('delete') || log.action.toLowerCase().includes('eliminar')) {
@@ -81,8 +84,9 @@ exports.getAdminDashboard = async (req, res, next) => {
               description: `${log.new_value || `ID registro: ${log.record_id}. Acción: ${log.action}`}${authorText}`,
               time: formatTimeAgo(log.created_at),
               borderLeftColor: color,
-              iconName: log.action.toLowerCase().includes('delete') ? 'Trash' :
-                ((log.action.toLowerCase().includes('create') || log.action.toLowerCase().includes('crear')) ? 'Plus' : 'Clock')
+              iconName: log.action.toLowerCase().includes('export') ? 'FileCheck' :
+                (log.action.toLowerCase().includes('delete') ? 'Trash' :
+                ((log.action.toLowerCase().includes('create') || log.action.toLowerCase().includes('crear')) ? 'Plus' : 'Clock'))
             };
           });
         }

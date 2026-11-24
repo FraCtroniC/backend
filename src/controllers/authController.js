@@ -11,6 +11,20 @@ const {
   completePasswordReset,
 } = require('../services/passwordRecoveryService');
 
+const MUST_CHANGE_PASSWORD_FLAG = 'system:must_change_password';
+
+function extractPermissionsAndFlag(rawPermissions) {
+  if (!Array.isArray(rawPermissions)) {
+    return { permissions: null, mustChangePassword: false };
+  }
+  const mustChangePassword = rawPermissions.includes(MUST_CHANGE_PASSWORD_FLAG);
+  const clean = rawPermissions.filter((p) => p !== MUST_CHANGE_PASSWORD_FLAG);
+  return {
+    permissions: clean.length > 0 ? clean : null,
+    mustChangePassword,
+  };
+}
+
 function toSafeUser(userInstance) {
   const user = userInstance.get({ plain: true });
 
@@ -34,7 +48,9 @@ function toSafeUser(userInstance) {
     user.expertise = user.Teacher.profession || 'Pendiente de asignación';
   }
 
-  user.permissions = user.permissions || null;
+  const { permissions, mustChangePassword } = extractPermissionsAndFlag(user.permissions);
+  user.permissions = permissions;
+  user.must_change_password = mustChangePassword;
 
   delete user.password_hash;
   return user;
@@ -150,6 +166,11 @@ async function register(req, res, next) {
       }
     }
 
+    const initialPermissions = Array.isArray(permissions) ? [...permissions] : [];
+    if (!password && !initialPermissions.includes(MUST_CHANGE_PASSWORD_FLAG)) {
+      initialPermissions.push(MUST_CHANGE_PASSWORD_FLAG);
+    }
+
     const user = await User.create({
       id_role: id_role ?? null,
       document_id,
@@ -163,7 +184,7 @@ async function register(req, res, next) {
       phone,
       date_birth,
       status: status || 'Activo',
-      permissions: permissions || null,
+      permissions: initialPermissions.length > 0 ? initialPermissions : null,
     }, { transaction: t });
 
     // Determine role name
@@ -285,9 +306,15 @@ async function register(req, res, next) {
 async function login(req, res, next) {
   try {
     const { email, password } = req.body;
+    const identifier = String(email || '').trim();
 
     const user = await User.findOne({
-      where: { email },
+      where: {
+        [Op.or]: [
+          { email: identifier },
+          { username: identifier }
+        ]
+      },
       include: [
         {
           model: Student,
@@ -297,7 +324,6 @@ async function login(req, res, next) {
           model: Teacher,
           include: [AcademicTitle]
         }
-
       ]
     });
     if (!user) {
@@ -375,6 +401,8 @@ async function profile(req, res, next) {
     const user = await User.findByPk(userId, {
       attributes: [
         'id_user',
+        'username',
+        'status',
         'email',
         'phone',
         'first_name',
@@ -434,8 +462,12 @@ async function profile(req, res, next) {
       }
     }
 
+    const { permissions: cleanPermissions, mustChangePassword } = extractPermissionsAndFlag(data.permissions);
+
     return res.json({
       id: data.id_user,
+      username: data.username,
+      status: data.status || 'Activo',
       email: data.email,
       phone: data.phone,
       first_name: data.first_name,
@@ -444,11 +476,13 @@ async function profile(req, res, next) {
       second_lastname: data.second_lastname,
       name: data.first_name,
       lastname: data.first_lastname,
+      id_role: data.id_role,
       role: data.Role?.name_role ?? null,
       career: data.Student?.Career?.name_career ?? (data.Role?.name_role === 'Estudiante' ? 'Informática' : ''),
       academic_title: data.Teacher?.AcademicTitle?.name_title ?? data.Teacher?.academic_grade ?? '',
       expertise: data.Teacher?.profession ?? '',
-      permissions: data.permissions || null,
+      permissions: cleanPermissions,
+      must_change_password: mustChangePassword,
       document_id: data.document_id,
       date_birth: data.date_birth,
       cum: calculatedCum,
@@ -467,6 +501,7 @@ async function profileUpdate(req, res, next) {
     const {
       email,
       phone,
+      date_birth,
       first_name,
       second_name,
       first_lastname,
@@ -481,6 +516,7 @@ async function profileUpdate(req, res, next) {
     await user.update({
       ...(email !== undefined ? { email } : {}),
       ...(phone !== undefined ? { phone } : {}),
+      ...(date_birth !== undefined ? { date_birth } : {}),
       ...(first_name !== undefined ? { first_name } : {}),
       ...(second_name !== undefined ? { second_name } : {}),
       ...(first_lastname !== undefined ? { first_lastname } : {}),
@@ -490,6 +526,8 @@ async function profileUpdate(req, res, next) {
     const updatedUser = await User.findByPk(userId, {
       attributes: [
         'id_user',
+        'username',
+        'status',
         'email',
         'phone',
         'first_name',
@@ -499,6 +537,7 @@ async function profileUpdate(req, res, next) {
         'id_role',
         'document_id',
         'date_birth',
+        'permissions',
       ],
       include: [
         {
@@ -544,8 +583,12 @@ async function profileUpdate(req, res, next) {
       }
     }
 
+    const { permissions: cleanPermissions, mustChangePassword } = extractPermissionsAndFlag(data.permissions);
+
     return res.json({
       id: data.id_user,
+      username: data.username,
+      status: data.status || 'Activo',
       email: data.email,
       phone: data.phone,
       first_name: data.first_name,
@@ -554,11 +597,13 @@ async function profileUpdate(req, res, next) {
       second_lastname: data.second_lastname,
       name: data.first_name,
       lastname: data.first_lastname,
+      id_role: data.id_role,
       role: data.Role?.name_role ?? null,
       career: data.Student?.Career?.name_career ?? '',
       academic_title: data.Teacher?.AcademicTitle?.name_title ?? data.Teacher?.academic_grade ?? '',
       expertise: data.Teacher?.profession ?? '',
-
+      permissions: cleanPermissions,
+      must_change_password: mustChangePassword,
       document_id: data.document_id,
       date_birth: data.date_birth,
       cum: calculatedCum,
@@ -587,9 +632,19 @@ async function changePassword(req, res, next) {
       return res.status(400).json({ message: 'La contraseña actual es incorrecta' });
     }
 
-    // 2. Hashear la nueva contraseña y actualizar
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ message: 'La nueva contraseña debe ser diferente a la contraseña actual' });
+    }
+
+    const updatedPerms = Array.isArray(user.permissions)
+      ? user.permissions.filter((p) => p !== MUST_CHANGE_PASSWORD_FLAG)
+      : null;
+
+    // 2. Hashear la nueva contraseña, limpiar bandera temporal y actualizar
     await user.update({
       password_hash: hashPassword(newPassword),
+      permissions: updatedPerms && updatedPerms.length > 0 ? updatedPerms : null,
+      last_login: new Date(),
     });
 
     return res.json({ message: 'Contraseña actualizada con éxito' });

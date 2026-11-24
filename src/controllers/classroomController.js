@@ -100,6 +100,20 @@ exports.create = async (req, res, next) => {
       return res.status(400).json({ message: 'El código y nombre del aula son obligatorios.' });
     }
 
+    const cleanCode = code_classroom.trim().toUpperCase();
+    const cleanName = name_classroom.trim();
+    const capNum = Number(capacity) || 30;
+
+    if (cleanCode.length < 2 || cleanCode.length > 15 || !/^[A-Z0-9-]+$/.test(cleanCode)) {
+      return res.status(400).json({ message: 'El código del aula debe tener entre 2 y 15 caracteres (solo letras, números y guiones).' });
+    }
+    if (cleanName.length < 3 || cleanName.length > 100) {
+      return res.status(400).json({ message: 'El nombre del aula debe tener entre 3 y 100 caracteres.' });
+    }
+    if (!Number.isInteger(capNum) || capNum < 1 || capNum > 100) {
+      return res.status(400).json({ message: 'La capacidad del aula debe ser un número entero entre 1 y 100.' });
+    }
+
     const existing = await Classroom.findOne({
       where: { code_classroom: code_classroom.trim().toUpperCase() }
     });
@@ -156,6 +170,25 @@ exports.update = async (req, res, next) => {
       resources,
       notes
     } = req.body;
+
+    if (code_classroom !== undefined) {
+      const cleanCode = code_classroom.trim().toUpperCase();
+      if (cleanCode.length < 2 || cleanCode.length > 15 || !/^[A-Z0-9-]+$/.test(cleanCode)) {
+        return res.status(400).json({ message: 'El código del aula debe tener entre 2 y 15 caracteres (solo letras, números y guiones).' });
+      }
+    }
+    if (name_classroom !== undefined) {
+      const cleanName = name_classroom.trim();
+      if (cleanName.length < 3 || cleanName.length > 100) {
+        return res.status(400).json({ message: 'El nombre del aula debe tener entre 3 y 100 caracteres.' });
+      }
+    }
+    if (capacity !== undefined) {
+      const capNum = Number(capacity);
+      if (!Number.isInteger(capNum) || capNum < 1 || capNum > 100) {
+        return res.status(400).json({ message: 'La capacidad del aula debe ser un número entero entre 1 y 100.' });
+      }
+    }
 
     if (code_classroom && code_classroom.trim().toUpperCase() !== item.code_classroom) {
       const existing = await Classroom.findOne({

@@ -31,6 +31,7 @@ const academicHistoryRoutes = require('./academicHistoryRoutes');
 const academicTitleRoutes = require('./academicTitleRoutes');
 const classroomRoutes = require('./classroomRoutes');
 const chatbotRoutes = require('./chatbotRoutes');
+const backupRoutes = require('./backupRoutes');
 
 
 router.get('/', health.ping);
@@ -62,6 +63,7 @@ router.use('/academic-history', academicHistoryRoutes);
 router.use('/academic-titles', academicTitleRoutes);
 router.use('/classrooms', classroomRoutes);
 router.use('/chatbot', chatbotRoutes);
+router.use('/backup', backupRoutes);
 
 
 module.exports = router;

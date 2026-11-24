@@ -39,7 +39,15 @@ function toSafeUser(userInstance) {
     user.expertise = user.Teacher.profession || 'Pendiente de asignación';
   }
 
-  user.permissions = user.permissions || null;
+  const rawPerms = Array.isArray(user.permissions) ? user.permissions : null;
+  if (rawPerms) {
+    const cleaned = rawPerms.filter((p) => p !== 'system:must_change_password');
+    user.permissions = cleaned.length > 0 ? cleaned : null;
+    user.must_change_password = rawPerms.includes('system:must_change_password');
+  } else {
+    user.permissions = null;
+    user.must_change_password = false;
+  }
 
   //delete user.password_hash;
   return user;
@@ -360,8 +368,23 @@ exports.update = async (req, res, next) => {
       updateFields.password_hash = finalPasswordHash;
     }
 
+    const hadMustChangeFlag = Array.isArray(user.permissions) && user.permissions.includes('system:must_change_password');
+    const shouldForceChange = Boolean(password || password_hash) || hadMustChangeFlag;
+
     if (permissions !== undefined) {
-      updateFields.permissions = permissions;
+      const nextPerms = Array.isArray(permissions)
+        ? permissions.filter((p) => p !== 'system:must_change_password')
+        : [];
+      if (shouldForceChange) {
+        nextPerms.push('system:must_change_password');
+      }
+      updateFields.permissions = nextPerms.length > 0 ? nextPerms : null;
+    } else if (password || password_hash) {
+      const currentPerms = Array.isArray(user.permissions)
+        ? user.permissions.filter((p) => p !== 'system:must_change_password')
+        : [];
+      currentPerms.push('system:must_change_password');
+      updateFields.permissions = currentPerms;
     }
 
     await user.update(updateFields);
