@@ -28,14 +28,33 @@ exports.get = async (req, res, next) => {
   }
 };
 
+// Función auxiliar para normalizar texto (sin acentos, minúsculas, sin espacios extra)
+const norm = (str) => (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
 // 3. Crear nueva carrera (POST)
 exports.create = async (req, res, next) => {
   try {
     const { code_career, name_career, total_semesters, is_active, academic_regime } = req.body;
     
+    const existing = await Career.findAll();
+
+    const duplicateCode = existing.find(c => 
+      c.code_career && c.code_career.trim().toUpperCase() === code_career.trim().toUpperCase()
+    );
+    if (duplicateCode) {
+      return res.status(409).json({ message: 'Ya existe una carrera con ese código' });
+    }
+
+    const duplicateName = existing.find(c => 
+      norm(c.name_career) === norm(name_career)
+    );
+    if (duplicateName) {
+      return res.status(409).json({ message: 'Ya existe una carrera con ese nombre' });
+    }
+
     const newItem = await Career.create({ 
-      code_career, 
-      name_career, 
+      code_career: code_career.trim().toUpperCase(), 
+      name_career: name_career.trim(), 
       total_semesters, 
       is_active,
       academic_regime: academic_regime || 'Semestral'
@@ -65,11 +84,33 @@ exports.update = async (req, res, next) => {
 
     const { code_career, name_career, total_semesters, is_active, academic_regime } = req.body;
 
+    const existing = await Career.findAll();
+
+    if (code_career) {
+      const duplicateCode = existing.find(c => 
+        c.id_career !== item.id_career &&
+        c.code_career && c.code_career.trim().toUpperCase() === code_career.trim().toUpperCase()
+      );
+      if (duplicateCode) {
+        return res.status(409).json({ message: 'Ya existe otra carrera con ese código' });
+      }
+    }
+
+    if (name_career) {
+      const duplicateName = existing.find(c => 
+        c.id_career !== item.id_career &&
+        norm(c.name_career) === norm(name_career)
+      );
+      if (duplicateName) {
+        return res.status(409).json({ message: 'Ya existe otra carrera con ese nombre' });
+      }
+    }
+
     await item.update({ 
-      code_career, 
-      name_career, 
-      total_semesters, 
-      is_active,
+      code_career: code_career ? code_career.trim().toUpperCase() : item.code_career, 
+      name_career: name_career ? name_career.trim() : item.name_career, 
+      total_semesters: total_semesters !== undefined ? total_semesters : item.total_semesters, 
+      is_active: is_active !== undefined ? is_active : item.is_active,
       academic_regime: academic_regime !== undefined ? academic_regime : item.academic_regime
     });
 

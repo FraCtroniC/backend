@@ -84,6 +84,29 @@ exports.create = async (req, res, next) => {
       ? resolution_date.trim() 
       : null;
 
+    const todayStr = new Date().toISOString().split('T')[0];
+    const currentYear = new Date().getFullYear();
+
+    if (parsedDate) {
+      if (parsedDate > todayStr) {
+        return res.status(400).json({ message: 'La fecha de resolución no puede ser una fecha futura' });
+      }
+      if (parsedDate < '1970-01-01') {
+        return res.status(400).json({ message: 'La fecha de resolución debe ser posterior al año 1970' });
+      }
+    }
+
+    if (name_pensum) {
+      const yearMatches = name_pensum.match(/\b(19\d\d|20\d\d)\b/g);
+      if (yearMatches) {
+        for (const yr of yearMatches) {
+          if (parseInt(yr, 10) > currentYear) {
+            return res.status(400).json({ message: `El año indicado en el nombre (${yr}) no puede ser un año futuro` });
+          }
+        }
+      }
+    }
+
     const newItem = await Pensum.create({ 
       id_career, 
       name_pensum, 
@@ -115,11 +138,38 @@ exports.update = async (req, res, next) => {
 
     const { id_career, name_pensum, resolution_date, is_active } = req.body;
 
+    const parsedDate = resolution_date && typeof resolution_date === 'string' && resolution_date.trim() 
+      ? resolution_date.trim() 
+      : (resolution_date === null ? null : undefined);
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    const currentYear = new Date().getFullYear();
+
+    if (parsedDate) {
+      if (parsedDate > todayStr) {
+        return res.status(400).json({ message: 'La fecha de resolución no puede ser una fecha futura' });
+      }
+      if (parsedDate < '1970-01-01') {
+        return res.status(400).json({ message: 'La fecha de resolución debe ser posterior al año 1970' });
+      }
+    }
+
+    if (name_pensum) {
+      const yearMatches = name_pensum.match(/\b(19\d\d|20\d\d)\b/g);
+      if (yearMatches) {
+        for (const yr of yearMatches) {
+          if (parseInt(yr, 10) > currentYear) {
+            return res.status(400).json({ message: `El año indicado en el nombre (${yr}) no puede ser un año futuro` });
+          }
+        }
+      }
+    }
+
     await item.update({ 
-      id_career, 
-      name_pensum, 
-      resolution_date, 
-      is_active 
+      id_career: id_career !== undefined ? id_career : item.id_career, 
+      name_pensum: name_pensum !== undefined ? name_pensum : item.name_pensum, 
+      resolution_date: parsedDate !== undefined ? parsedDate : item.resolution_date, 
+      is_active: is_active !== undefined ? is_active : item.is_active 
     });
 
     await logActivity(req, {

@@ -109,12 +109,30 @@ exports.create = async (req, res, next) => {
       grade_status
     } = req.body;
     
-    // Validar que el período no esté culminado
+    // Validar que la sección exista y su período esté Activo
     const section = await Section.findByPk(id_section, {
       include: [{ model: AcademicPeriod }]
     });
-    if (section && section.AcademicPeriod?.period_status === 'Culminado') {
-      return res.status(400).json({ message: 'No se pueden cargar notas porque el período académico asociado ya está Culminado.' });
+    if (!section) {
+      return res.status(404).json({ message: 'Sección no encontrada' });
+    }
+    if (section.AcademicPeriod?.period_status !== 'Activo') {
+      return res.status(400).json({ 
+        message: `No se pueden inscribir asignaturas ni cargar notas en un período que no está activo (Estatus: ${section.AcademicPeriod?.period_status || 'Inactivo'}).` 
+      });
+    }
+
+    // Validar que la inscripción exista y su período esté Activo
+    const registration = await Registration.findByPk(id_registration, {
+      include: [{ model: AcademicPeriod }]
+    });
+    if (!registration) {
+      return res.status(404).json({ message: 'Inscripción no encontrada' });
+    }
+    if (registration.AcademicPeriod?.period_status !== 'Activo') {
+      return res.status(400).json({ 
+        message: `No se pueden inscribir asignaturas en una inscripción de un período no activo (Estatus: ${registration.AcademicPeriod?.period_status || 'Inactivo'}).` 
+      });
     }
 
     const newItem = await RegistrationDetail.create({ 
@@ -188,8 +206,10 @@ exports.update = async (req, res, next) => {
       return res.status(404).json({ message: 'Detalle no encontrado' });
     }
 
-    if (item.Section?.AcademicPeriod?.period_status === 'Culminado') {
-      return res.status(400).json({ message: 'No se pueden modificar notas porque el período académico ya está Culminado.' });
+    if (item.Section?.AcademicPeriod?.period_status !== 'Activo') {
+      return res.status(400).json({ 
+        message: `No se pueden modificar calificaciones ni inscripciones porque el período académico no está activo (Estatus: ${item.Section?.AcademicPeriod?.period_status || 'Inactivo'}).` 
+      });
     }
 
     await item.update(req.body);
@@ -264,8 +284,10 @@ exports.remove = async (req, res, next) => {
       return res.status(404).json({ message: 'Detalle no encontrado' });
     }
 
-    if (item.Section?.AcademicPeriod?.period_status === 'Culminado') {
-      return res.status(400).json({ message: 'No se puede eliminar porque el período académico ya está Culminado.' });
+    if (item.Section?.AcademicPeriod?.period_status !== 'Activo') {
+      return res.status(400).json({ 
+        message: `No se pueden retirar asignaturas de una inscripción en un período que no está activo (Estatus: ${item.Section?.AcademicPeriod?.period_status || 'Inactivo'}).` 
+      });
     }
     
     await item.destroy();

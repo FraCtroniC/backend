@@ -1,5 +1,6 @@
 const { Classroom, Section, Subject, Teacher, User, AcademicPeriod } = require('../models');
 const { Op } = require('sequelize');
+const { hasScheduleOverlap } = require('../utils/scheduleHelper');
 const { logActivity } = require('../utils/auditLogger');
 const cacheService = require('../services/cacheService');
 
@@ -334,15 +335,14 @@ exports.checkAvailability = async (req, res, next) => {
 
     const where = {
       id_period: parseInt(id_period),
-      classroom: classroom_name,
-      schedule_info: formattedSchedule
+      classroom: classroom_name
     };
 
     if (exclude_section_id) {
       where.id_section = { [Op.ne]: parseInt(exclude_section_id) };
     }
 
-    const conflict = await Section.findOne({
+    const sections = await Section.findAll({
       where,
       include: [
         { model: Subject, attributes: ['name_subject'] },
@@ -350,13 +350,15 @@ exports.checkAvailability = async (req, res, next) => {
       ]
     });
 
+    const conflict = sections.find(s => hasScheduleOverlap(s.schedule_info, formattedSchedule));
+
     if (conflict) {
       const prof = conflict.Teacher?.User
         ? `${conflict.Teacher.User.first_name} ${conflict.Teacher.User.first_lastname}`
         : 'Docente no asignado';
       return res.json({
         available: false,
-        message: `El aula "${classroom_name}" ya está ocupada el ${formattedSchedule} por la sección ${conflict.section_code} de ${conflict.Subject?.name_subject || 'otra asignatura'} (Profesor: ${prof}).`,
+        message: `El aula "${classroom_name}" ya está ocupada en ese horario (${conflict.schedule_info}) por la sección ${conflict.section_code} de ${conflict.Subject?.name_subject || 'otra asignatura'} (Profesor: ${prof}).`,
         conflict
       });
     }

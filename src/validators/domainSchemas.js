@@ -229,8 +229,60 @@ const academicPeriodBaseSchema = z
   .strict();
 
 const academicPeriodCreateSchema = academicPeriodBaseSchema
-  .refine((value) => value.start_date <= value.end_date, {
-    message: 'start_date no puede ser mayor que end_date',
+  .refine((value) => {
+    const start = new Date(value.start_date);
+    const end = new Date(value.end_date);
+    return start < end;
+  }, {
+    message: 'La fecha de inicio debe ser estrictamente anterior a la fecha de culminación',
+    path: ['end_date'],
+  })
+  .refine((value) => {
+    const start = new Date(value.start_date);
+    const end = new Date(value.end_date);
+    const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+    return diffDays >= 60 && diffDays <= 366;
+  }, {
+    message: 'La duración del período debe ser coherente (entre 60 y 366 días)',
+    path: ['end_date'],
+  })
+  .refine((value) => {
+    if (value.period_status !== 'Culminado') {
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const end = new Date(value.end_date);
+      return end >= today;
+    }
+    return true;
+  }, {
+    message: 'La fecha de culminación no puede estar en el pasado para un período en planificación o activo',
+    path: ['end_date'],
+  })
+  .refine((value) => {
+    if (value.period_status !== 'Culminado') {
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const graceDays = 30;
+      const earliestAllowed = new Date(today);
+      earliestAllowed.setDate(earliestAllowed.getDate() - graceDays);
+      const start = new Date(value.start_date);
+      return start >= earliestAllowed;
+    }
+    return true;
+  }, {
+    message: 'La fecha de inicio no puede ser anterior a más de 30 días en el pasado para un período operativo',
+    path: ['start_date'],
+  })
+  .refine((value) => {
+    if (value.period_status === 'Culminado') {
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const end = new Date(value.end_date);
+      return end <= today;
+    }
+    return true;
+  }, {
+    message: 'Un período no puede marcarse como Culminado si su fecha de culminación es futura',
     path: ['end_date'],
   });
 
@@ -238,6 +290,41 @@ const academicPeriodUpdateSchema = academicPeriodBaseSchema
   .partial()
   .refine((value) => Object.keys(value).length > 0, {
     message: 'Debe enviar al menos un campo para actualizar',
+  })
+  .refine((value) => {
+    if (value.start_date && value.end_date) {
+      const start = new Date(value.start_date);
+      const end = new Date(value.end_date);
+      return start < end;
+    }
+    return true;
+  }, {
+    message: 'La fecha de inicio debe ser estrictamente anterior a la fecha de culminación',
+    path: ['end_date'],
+  })
+  .refine((value) => {
+    if (value.start_date && value.end_date) {
+      const start = new Date(value.start_date);
+      const end = new Date(value.end_date);
+      const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+      return diffDays >= 60 && diffDays <= 366;
+    }
+    return true;
+  }, {
+    message: 'La duración del período debe ser coherente (entre 60 y 366 días)',
+    path: ['end_date'],
+  })
+  .refine((value) => {
+    if (value.end_date && value.period_status && value.period_status !== 'Culminado') {
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const end = new Date(value.end_date);
+      return end >= today;
+    }
+    return true;
+  }, {
+    message: 'La fecha de culminación no puede estar en el pasado para un período en planificación o activo',
+    path: ['end_date'],
   });
 
 const auditLogCreateSchema = z
@@ -478,12 +565,90 @@ const pensumCreateSchema = z
     resolution_date: z.union([isoDate, z.literal(''), z.null()]).optional().nullable(),
     is_active: z.boolean().optional().default(true),
   })
-  .strict();
+  .strict()
+  .superRefine((val, ctx) => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const currentYear = new Date().getFullYear();
 
-const pensumUpdateSchema = pensumCreateSchema
-  .partial()
+    if (val.resolution_date && typeof val.resolution_date === 'string' && val.resolution_date.trim()) {
+      if (val.resolution_date.trim() > todayStr) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['resolution_date'],
+          message: 'La fecha de resolución no puede ser una fecha futura',
+        });
+      }
+      if (val.resolution_date.trim() < '1970-01-01') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['resolution_date'],
+          message: 'La fecha de resolución debe ser posterior al año 1970',
+        });
+      }
+    }
+
+    if (val.name_pensum) {
+      const yearMatches = val.name_pensum.match(/\b(19\d\d|20\d\d)\b/g);
+      if (yearMatches) {
+        for (const yr of yearMatches) {
+          if (parseInt(yr, 10) > currentYear) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['name_pensum'],
+              message: `El año indicado en el nombre (${yr}) no puede ser un año futuro`,
+            });
+          }
+        }
+      }
+    }
+  });
+
+const pensumUpdateSchema = z
+  .object({
+    id_career: positiveInt.optional(),
+    name_pensum: z.string().trim().min(3).max(100).optional(),
+    resolution_date: z.union([isoDate, z.literal(''), z.null()]).optional().nullable(),
+    is_active: z.boolean().optional(),
+  })
+  .strict()
   .refine((value) => Object.keys(value).length > 0, {
     message: 'Debe enviar al menos un campo para actualizar',
+  })
+  .superRefine((val, ctx) => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const currentYear = new Date().getFullYear();
+
+    if (val.resolution_date && typeof val.resolution_date === 'string' && val.resolution_date.trim()) {
+      if (val.resolution_date.trim() > todayStr) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['resolution_date'],
+          message: 'La fecha de resolución no puede ser una fecha futura',
+        });
+      }
+      if (val.resolution_date.trim() < '1970-01-01') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['resolution_date'],
+          message: 'La fecha de resolución debe ser posterior al año 1970',
+        });
+      }
+    }
+
+    if (val.name_pensum) {
+      const yearMatches = val.name_pensum.match(/\b(19\d\d|20\d\d)\b/g);
+      if (yearMatches) {
+        for (const yr of yearMatches) {
+          if (parseInt(yr, 10) > currentYear) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['name_pensum'],
+              message: `El año indicado en el nombre (${yr}) no puede ser un año futuro`,
+            });
+          }
+        }
+      }
+    }
   });
 
 const pensumSubjectCreateSchema = z

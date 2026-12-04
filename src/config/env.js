@@ -38,6 +38,8 @@ const schema = Joi.object({
   EMAILJS_TEMPLATE_ID_ADMIN: Joi.string().when('EMAIL_TRANSPORT', { is: 'emailjs', then: Joi.required() }),
   EMAILJS_TEMPLATE_ID_CUENTA: Joi.string().when('EMAIL_TRANSPORT', { is: 'emailjs', then: Joi.required() }),
   OPENAI_API_KEY: Joi.string().allow('').default(''),
+  GROQ_MODEL: Joi.string().allow('').default(''),
+  CHATBOT_FALLBACK_URL: Joi.string().uri().allow('').default('https://backend-sgums.onrender.com/api/chatbot/consultar'),
 
   REDIS_ENABLED: Joi.boolean().default(true),
   REDIS_URL: Joi.string().uri().allow('').optional(),
@@ -97,6 +99,8 @@ module.exports = {
     templateCuenta: envVars.EMAILJS_TEMPLATE_ID_CUENTA,
   },
   openaiApiKey: envVars.OPENAI_API_KEY,
+  groqModel: envVars.GROQ_MODEL,
+  chatbotFallbackUrl: envVars.CHATBOT_FALLBACK_URL,
   frontendUrl: envVars.FRONTEND_URL,
   websiteUrl: envVars.WEBSITE_URL,
   adminNotificationEmails: envVars.ADMIN_NOTIFICATION_EMAILS || '',

@@ -1,7 +1,17 @@
+const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
-const { openaiApiKey } = require('../config/env');
+const { env, openaiApiKey, groqModel, chatbotFallbackUrl } = require('../config/env');
 const cacheService = require('../services/cacheService');
+
+const DEFAULT_GROQ_MODELS = [
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3-32b',
+  'llama-3.1-8b-instant',
+];
+
+let cachedActiveModel = groqModel?.trim() || null;
 
 const FORMAT_RULES = `\nREGLAS DE FORMATO OBLIGATORIAS:\n- Divide siempre tus respuestas en parrafos cortos separados por un doble salto de linea.\n- Si explicas un proceso paso a paso, utiliza listas numeradas donde cada paso empiece obligatoriamente en una nueva linea.\n- Si enumeras requisitos o campos, utiliza viñetas (-) donde cada elemento tenga su propia linea.\n- PROHIBIDO amontonar o agrupar pasos o listas en un solo bloque denso de texto.`;
 
@@ -139,10 +149,71 @@ Restriccion: No inventes procesos. Si la duda no aplica al rol de estudiante, in
 
 const ROLE_NAMES = { 1: 'Administrador', 2: 'Docente', 3: 'Estudiante' };
 
-function llamarOpenAI(mensaje, systemPrompt) {
+function getCandidateModels() {
+  const ordered = [cachedActiveModel, groqModel?.trim(), ...DEFAULT_GROQ_MODELS].filter(Boolean);
+  return [...new Set(ordered)];
+}
+
+function isModelUnavailableError(statusCode, rawBody) {
+  if (statusCode !== 404 && statusCode !== 400) return false;
+  const text = String(rawBody || '').toLowerCase();
+  return (
+    text.includes('model_not_found') ||
+    text.includes('model_decommissioned') ||
+    text.includes('does not exist') ||
+    text.includes('decommissioned')
+  );
+}
+
+function isChatModelId(id) {
+  const lower = String(id || '').toLowerCase();
+  if (!lower) return false;
+  const excluded = ['whisper', 'tts', 'guard', 'safeguard', 'orpheus', 'playai', 'distil-whisper', 'embed'];
+  return !excluded.some((token) => lower.includes(token));
+}
+
+function listarModelosGroq() {
+  return new Promise((resolve, reject) => {
+    const options = {
+      hostname: 'api.groq.com',
+      path: '/openai/v1/models',
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${openaiApiKey}`,
+        'User-Agent': 'SGUMS-Backend/1.0',
+      },
+      timeout: 15000,
+    };
+
+    const req = https.request(options, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        if (res.statusCode !== 200) {
+          return reject(new Error(`No se pudieron listar modelos de Groq (${res.statusCode})`));
+        }
+        try {
+          const parsed = JSON.parse(data);
+          const ids = (parsed?.data || [])
+            .filter((m) => m && m.active !== false && isChatModelId(m.id))
+            .map((m) => m.id);
+          resolve(ids);
+        } catch (e) {
+          reject(new Error('Error parseando lista de modelos de Groq'));
+        }
+      });
+    });
+
+    req.on('error', (err) => reject(err));
+    req.on('timeout', () => { req.destroy(); reject(new Error('Timeout listando modelos de Groq')); });
+    req.end();
+  });
+}
+
+function llamarGroqConModelo(model, mensaje, systemPrompt) {
   return new Promise((resolve, reject) => {
     const body = JSON.stringify({
-      model: 'llama-3.3-70b-versatile',
+      model,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: mensaje },
@@ -156,6 +227,7 @@ function llamarOpenAI(mensaje, systemPrompt) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'User-Agent': 'SGUMS-Backend/1.0',
         Authorization: `Bearer ${openaiApiKey}`,
         'Content-Length': Buffer.byteLength(body),
       },
@@ -176,15 +248,119 @@ function llamarOpenAI(mensaje, systemPrompt) {
           reject(new Error('Cuota de API excedida. Revisa tu plan en https://console.groq.com'));
         } else if (res.statusCode === 401) {
           reject(new Error('API key invalida. Verifica tu OPENAI_API_KEY en .env'));
+        } else if (res.statusCode === 403) {
+          const err = new Error('Groq bloqueo la solicitud (403 Forbidden). Si ejecutas en local desde una region restringida, usa VPN o el backend en Render.');
+          err.statusCode = 403;
+          reject(err);
         } else {
-          console.error('Groq error: ' + res.statusCode + ' ' + data);
-          reject(new Error('Groq respondio con status ' + res.statusCode + ': ' + data.slice(0, 300)));
+          console.error(`Groq error (${model}): ${res.statusCode} ${data}`);
+          const err = new Error('Groq respondio con status ' + res.statusCode + ': ' + data.slice(0, 300));
+          err.statusCode = res.statusCode;
+          err.rawBody = data;
+          err.isModelUnavailable = isModelUnavailableError(res.statusCode, data);
+          reject(err);
         }
       });
     });
 
     req.on('error', (err) => reject(new Error('Error de red: ' + err.message)));
     req.on('timeout', () => { req.destroy(); reject(new Error('Timeout al conectar con Groq')); });
+
+    req.write(body);
+    req.end();
+  });
+}
+
+async function llamarOpenAI(mensaje, systemPrompt) {
+  const tried = new Set();
+  const candidates = getCandidateModels();
+  let lastError = null;
+
+  for (const model of candidates) {
+    tried.add(model);
+    try {
+      const response = await llamarGroqConModelo(model, mensaje, systemPrompt);
+      cachedActiveModel = model;
+      return response;
+    } catch (err) {
+      lastError = err;
+      if (!err.isModelUnavailable) {
+        throw err;
+      }
+      console.warn(`Modelo Groq no disponible (${model}), probando siguiente respaldo...`);
+    }
+  }
+
+  // Si ninguno de los modelos predeterminados esta activo, descubrir dinamicamente uno disponible
+  try {
+    const discoveredModels = await listarModelosGroq();
+    for (const model of discoveredModels) {
+      if (tried.has(model)) continue;
+      tried.add(model);
+      try {
+        const response = await llamarGroqConModelo(model, mensaje, systemPrompt);
+        cachedActiveModel = model;
+        console.log(`Modelo Groq autodescubierto y activado: ${model}`);
+        return response;
+      } catch (err) {
+        lastError = err;
+        if (!err.isModelUnavailable) {
+          throw err;
+        }
+      }
+    }
+  } catch (listErr) {
+    console.error('Error al descubrir modelos activos en Groq:', listErr.message);
+  }
+
+  throw lastError || new Error('No hay modelos de chat disponibles en Groq.');
+}
+
+function reenviarARender({ mensaje, roleId, nombre }) {
+  return new Promise((resolve, reject) => {
+    let targetUrl;
+    try {
+      targetUrl = new URL(chatbotFallbackUrl);
+    } catch {
+      return reject(new Error('CHATBOT_FALLBACK_URL invalida.'));
+    }
+
+    const body = JSON.stringify({ mensaje, roleId, nombre });
+    const client = targetUrl.protocol === 'http:' ? http : https;
+
+    const options = {
+      hostname: targetUrl.hostname,
+      port: targetUrl.port || (targetUrl.protocol === 'http:' ? 80 : 443),
+      path: `${targetUrl.pathname}${targetUrl.search}`,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'SGUMS-Backend-Proxy/1.0',
+        'X-Chatbot-Proxy': '1',
+        'Content-Length': Buffer.byteLength(body),
+      },
+      timeout: 55000,
+    };
+
+    const req = client.request(options, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        try {
+          const parsed = JSON.parse(data);
+          if (res.statusCode === 200 && parsed?.respuesta) {
+            return resolve(parsed);
+          }
+          const detail = parsed?.detalle || parsed?.error || data.slice(0, 300);
+          reject(new Error(`Respaldo remoto respondio con status ${res.statusCode}: ${detail}`));
+        } catch {
+          reject(new Error(`Respaldo remoto respondio con status ${res.statusCode}: ${data.slice(0, 200)}`));
+        }
+      });
+    });
+
+    req.on('error', (err) => reject(new Error('Error de red conectando al respaldo remoto: ' + err.message)));
+    req.on('timeout', () => { req.destroy(); reject(new Error('Timeout esperando respuesta del respaldo remoto en Render')); });
 
     req.write(body);
     req.end();
@@ -209,6 +385,11 @@ async function consultar(req, res, next) {
       return res.status(503).json({ error: 'El servicio de IA no esta configurado (falta OPENAI_API_KEY).' });
     }
 
+    const allowFallbackProxy =
+      env !== 'production' &&
+      Boolean(chatbotFallbackUrl) &&
+      req.headers?.['x-chatbot-proxy'] !== '1';
+
     const cacheKey = `chatbot:v2:${crypto.createHash('md5').update(`${mensaje.trim().toLowerCase()}:${normalizedRoleId}`).digest('hex')}`;
 
     const data = await cacheService.remember(
@@ -218,14 +399,26 @@ async function consultar(req, res, next) {
       async () => {
         const nombreUsuario = nombre?.trim() || 'Usuario';
         const systemPrompt = `${SYSTEM_PROMPTS[normalizedRoleId]}\n\nEl usuario que te consulta se llama ${nombreUsuario}. Dirígete a él por su nombre cuando sea apropiado.`;
-        const response = await llamarOpenAI(mensaje, systemPrompt);
 
-        const textoRespuesta = response?.choices?.[0]?.message?.content || 'Lo siento, no pude procesar tu consulta.';
+        try {
+          const response = await llamarOpenAI(mensaje, systemPrompt);
+          const textoRespuesta = response?.choices?.[0]?.message?.content || 'Lo siento, no pude procesar tu consulta.';
 
-        return {
-          respuesta: textoRespuesta,
-          role: ROLE_NAMES[normalizedRoleId],
-        };
+          return {
+            respuesta: textoRespuesta,
+            role: ROLE_NAMES[normalizedRoleId],
+          };
+        } catch (err) {
+          if (err.statusCode === 403 && allowFallbackProxy) {
+            console.warn('Groq devolvio 403 en entorno local; reenviando consulta al respaldo remoto en Render...');
+            return await reenviarARender({
+              mensaje,
+              roleId: normalizedRoleId,
+              nombre: nombreUsuario,
+            });
+          }
+          throw err;
+        }
       }
     );
 
@@ -250,6 +443,8 @@ function probar(req, res) {
     mensaje: 'OPENAI_API_KEY (Groq) configurada',
     keyPreview,
     longitud: openaiApiKey.length,
+    modeloActivo: cachedActiveModel || DEFAULT_GROQ_MODELS[0],
+    modelosRespaldo: getCandidateModels(),
   });
 }
 

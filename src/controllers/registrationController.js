@@ -1,9 +1,9 @@
 /** Controlador REST de inscripciones. */
-const { Registration } = require('../models');
+const { Registration, AcademicPeriod } = require('../models');
 const { logActivity } = require('../utils/auditLogger');
 const NotificationService = require('../services/notificationService');
 const cacheService = require('../services/cacheService');
-const { checkRegistrationPeriodLocked } = require('../utils/periodLock');
+const { checkRegistrationPeriodLocked, checkPeriodLocked } = require('../utils/periodLock');
 
 // 1. Listar inscripciones con paginación y relaciones
 exports.list = async (req, res, next) => {
@@ -30,10 +30,10 @@ exports.list = async (req, res, next) => {
           model: require('../models').Student,
           include: [
             { model: require('../models').User, attributes: ['id_user', 'first_name', 'first_lastname', 'document_id'] },
-            { model: require('../models').Career, attributes: ['id_career', 'name_career'] }
+            { model: require('../models').Career, attributes: ['id_career', 'name_career', 'academic_regime'] }
           ]
         },
-        { model: require('../models').AcademicPeriod, attributes: ['id_period', 'name_period'] },
+        { model: require('../models').AcademicPeriod, attributes: ['id_period', 'name_period', 'period_type'] },
         {
           model: require('../models').RegistrationDetail,
           include: [
@@ -80,6 +80,26 @@ exports.create = async (req, res, next) => {
   try {
     const { id_student, id_period, status } = req.body;
     
+    // Validar que el período exista y se encuentre Activo
+    const periodCheck = await checkPeriodLocked(id_period, { allowPlanning: false });
+    if (periodCheck.locked) {
+      return res.status(400).json({ message: periodCheck.message });
+    }
+
+    // Validar concordancia de régimen entre la carrera del estudiante y el período
+    const student = await require('../models').Student.findByPk(id_student, {
+      include: [{ model: require('../models').Career, attributes: ['id_career', 'academic_regime'] }]
+    });
+    if (student && student.Career && periodCheck.period) {
+      const studentRegime = (student.Career.academic_regime || 'Semestral').toLowerCase();
+      const periodRegime = (periodCheck.period.period_type || 'Semestral').toLowerCase();
+      if (studentRegime !== periodRegime) {
+        return res.status(400).json({
+          message: `El régimen de la carrera del estudiante (${student.Career.academic_regime || 'Semestral'}) no coincide con el régimen del período académico (${periodCheck.period.period_type || 'Semestral'}).`
+        });
+      }
+    }
+
     const newRegistration = await Registration.create({ 
       id_student, 
       id_period, 
@@ -114,6 +134,13 @@ exports.update = async (req, res, next) => {
     }
 
     const { id_student, id_period, registration_date, status } = req.body;
+
+    if (id_period && id_period !== registration.id_period) {
+      const targetCheck = await checkPeriodLocked(id_period, { allowPlanning: false });
+      if (targetCheck.locked) {
+        return res.status(400).json({ message: targetCheck.message });
+      }
+    }
 
     await registration.update({ 
       id_student, 

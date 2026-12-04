@@ -9,7 +9,7 @@ const studentAssociations = [
   },
   {
     model: Career,
-    attributes: ['id_career', 'name_career', 'code_career']
+    attributes: ['id_career', 'name_career', 'code_career', 'academic_regime']
   },
   {
     model: Semester,

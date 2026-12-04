@@ -121,26 +121,50 @@ test('[CAJA NEGRA] CP-CN-03: Carga de calificaciones respeta valores límite de 
   assert.equal(aboveMaxGrade.success, false);
 });
 
-test('[CAJA NEGRA] CP-CN-04: Período académico rechaza fecha de cierre anterior a la fecha de inicio', () => {
+test('[CAJA NEGRA] CP-CN-04: Período académico rechaza fecha de cierre anterior a la fecha de inicio y valida reglas de fechas en el pasado', () => {
+  const now = new Date();
+  const nextYear = now.getFullYear() + 1;
   const validPeriod = academicPeriodCreateSchema.safeParse({
-    name_period: '2026-I',
+    name_period: `${nextYear}-I`,
     period_type: 'Semestral',
-    start_date: '2026-03-01',
-    end_date: '2026-07-31',
+    start_date: `${nextYear}-01-15`,
+    end_date: `${nextYear}-06-15`,
     enrollment_status: 'Abierta',
     period_status: 'Activo',
   });
   assert.equal(validPeriod.success, true);
 
   const invertedDatesPeriod = academicPeriodCreateSchema.safeParse({
-    name_period: '2026-II',
+    name_period: `${nextYear}-II`,
     period_type: 'Semestral',
-    start_date: '2026-09-01',
-    end_date: '2026-04-01',
+    start_date: `${nextYear}-09-01`,
+    end_date: `${nextYear}-04-01`,
     enrollment_status: 'Planificacion',
     period_status: 'Planificacion',
   });
   assert.equal(invertedDatesPeriod.success, false);
+
+  // Período activo con fecha de fin en el pasado debe rechazarse
+  const pastActivePeriod = academicPeriodCreateSchema.safeParse({
+    name_period: '2023-I',
+    period_type: 'Semestral',
+    start_date: '2023-01-15',
+    end_date: '2023-06-15',
+    enrollment_status: 'Cerrada',
+    period_status: 'Activo',
+  });
+  assert.equal(pastActivePeriod.success, false);
+
+  // Período histórico pasado con estado 'Culminado' debe aceptarse
+  const historicalPeriod = academicPeriodCreateSchema.safeParse({
+    name_period: '2023-I',
+    period_type: 'Semestral',
+    start_date: '2023-01-15',
+    end_date: '2023-06-15',
+    enrollment_status: 'Cerrada',
+    period_status: 'Culminado',
+  });
+  assert.equal(historicalPeriod.success, true);
 });
 
 test('[CAJA NEGRA] CP-CN-05: Cambio de contraseña exige mínimo 8 caracteres, 1 mayúscula y 1 carácter especial', () => {
@@ -226,4 +250,61 @@ test('[CAJA BLANCA] CP-CB-03: Restablecimiento de contraseña limpia automática
   assert.equal(mockUserWithTempPasswordFlag.password_hash, 'hashed:NuevaPersonal*2026');
   // Verifica que el flag interno 'system:must_change_password' fue removido preservando los demás permisos
   assert.deepEqual(mockUserWithTempPasswordFlag.permissions, ['student:dashboard']);
+});
+
+test('[CAJA BLANCA] CP-CB-04: Validación de solapamiento de horario detecta choque 8-10 vs 8-12 y permite horarios consecutivos', () => {
+  const { hasScheduleOverlap } = require('../src/utils/scheduleHelper');
+
+  // Choque reportado por el usuario: aula ocupada de 8 a 10 y se intenta de 8 a 12
+  assert.equal(hasScheduleOverlap('Lunes 08:00 - 10:00', 'Lunes 08:00 - 12:00'), true);
+  assert.equal(hasScheduleOverlap('Lunes 08:00 AM - 10:00 AM', 'Lunes 08:00 AM - 12:00 PM'), true);
+
+  // Choque parcial: de 9 a 11 choca con 8 a 10
+  assert.equal(hasScheduleOverlap('Lunes 08:00 AM - 10:00 AM', 'Lunes 09:00 AM - 11:00 AM'), true);
+
+  // Consecutivo: de 8 a 10 y de 10 a 12 NO chocan
+  assert.equal(hasScheduleOverlap('Lunes 08:00 AM - 10:00 AM', 'Lunes 10:00 AM - 12:00 PM'), false);
+
+  // Días distintos: Lunes de 8 a 10 y Martes de 8 a 12 NO chocan
+  assert.equal(hasScheduleOverlap('Lunes 08:00 AM - 10:00 AM', 'Martes 08:00 AM - 12:00 PM'), false);
+});
+
+test('[CAJA BLANCA] CP-CB-05: Bloqueo de operaciones e inscripciones en períodos no activos (Planificación o Culminado)', async () => {
+  const { checkPeriodLocked } = require('../src/utils/periodLock');
+  const { AcademicPeriod } = require('../src/models');
+
+  const origFindByPk = AcademicPeriod.findByPk;
+  try {
+    AcademicPeriod.findByPk = async (id) => {
+      if (id === 1) return { id_period: 1, name_period: '2026-II', period_status: 'Planificación' };
+      if (id === 2) return { id_period: 2, name_period: '2025-II', period_status: 'Culminado' };
+      if (id === 3) return { id_period: 3, name_period: '2026-I', period_status: 'Activo' };
+      return null;
+    };
+
+    // Para operaciones operativas (inscripciones, notas): Planificación debe estar bloqueado
+    const planResult = await checkPeriodLocked(1, { allowPlanning: false });
+    assert.equal(planResult.locked, true);
+    assert.match(planResult.message, /no está activo/i);
+
+    // Culminado debe estar bloqueado
+    const culmResult = await checkPeriodLocked(2, { allowPlanning: false });
+    assert.equal(culmResult.locked, true);
+    assert.match(culmResult.message, /culminado/i);
+
+    // Activo debe estar desbloqueado
+    const activeResult = await checkPeriodLocked(3, { allowPlanning: false });
+    assert.equal(activeResult.locked, false);
+    assert.equal(activeResult.period.name_period, '2026-I');
+
+    // allowPlanning: true permite Planificación (para diseño y asignación de secciones)
+    const planAllowed = await checkPeriodLocked(1, { allowPlanning: true });
+    assert.equal(planAllowed.locked, false);
+
+    // allowPlanning: true NO debe permitir Culminado
+    const culmNotAllowed = await checkPeriodLocked(2, { allowPlanning: true });
+    assert.equal(culmNotAllowed.locked, true);
+  } finally {
+    AcademicPeriod.findByPk = origFindByPk;
+  }
 });

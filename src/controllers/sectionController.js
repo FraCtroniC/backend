@@ -1,8 +1,9 @@
 /** Controlador REST de secciones. */
 const { Section, Career, Subject, Teacher, User, AcademicPeriod } = require('../models');
+const { hasScheduleOverlap } = require('../utils/scheduleHelper');
 const { logActivity } = require('../utils/auditLogger');
 const NotificationService = require('../services/notificationService');
-const { checkSectionPeriodLocked } = require('../utils/periodLock');
+const { checkSectionPeriodLocked, checkPeriodLocked } = require('../utils/periodLock');
 const cacheService = require('../services/cacheService');
 
 // Helper to include associations
@@ -60,24 +61,35 @@ exports.create = async (req, res, next) => {
       schedule_info 
     } = req.body;
     
+    if (id_teacher && id_period) {
+      const teacherPeriodCheck = await checkPeriodLocked(id_period, { allowPlanning: false });
+      if (teacherPeriodCheck.locked) {
+        return res.status(400).json({
+          message: `No se puede asignar un docente en un período que no está activo (Estatus: ${teacherPeriodCheck.period?.period_status || 'Inactivo'}).`
+        });
+      }
+    }
+
     if (id_teacher && schedule_info && id_period) {
-      const teacherConflict = await Section.findOne({
-        where: { id_teacher, schedule_info, id_period }
+      const teacherSections = await Section.findAll({
+        where: { id_teacher, id_period }
       });
+      const teacherConflict = teacherSections.find(s => hasScheduleOverlap(s.schedule_info, schedule_info));
       if (teacherConflict) {
-        return res.status(409).json({ message: 'El docente ya tiene asignada otra sección en el mismo horario y día.' });
+        return res.status(409).json({ message: `El docente ya tiene asignada la sección ${teacherConflict.section_code} en un horario que choca (${teacherConflict.schedule_info}).` });
       }
     }
 
     if (classroom && schedule_info && id_period) {
-      const classroomConflict = await Section.findOne({
-        where: { classroom, schedule_info, id_period },
+      const classroomSections = await Section.findAll({
+        where: { classroom, id_period },
         include: [{ model: Subject, attributes: ['name_subject'] }]
       });
+      const classroomConflict = classroomSections.find(s => hasScheduleOverlap(s.schedule_info, schedule_info));
       if (classroomConflict) {
         const subj = classroomConflict.Subject?.name_subject || 'otra asignatura';
         return res.status(409).json({
-          message: `El aula "${classroom}" ya está ocupada en este mismo horario (${schedule_info}) por la sección ${classroomConflict.section_code} de ${subj}.`
+          message: `El aula "${classroom}" ya está ocupada en ese horario (${classroomConflict.schedule_info}) por la sección ${classroomConflict.section_code} de ${subj}.`
         });
       }
     }
@@ -147,34 +159,48 @@ exports.update = async (req, res, next) => {
       schedule_info 
     } = req.body;
 
-    if (id_teacher && schedule_info) {
-      const conflict = await Section.findOne({
-        where: {
-          id_teacher,
-          schedule_info,
-          id_period: id_period || section.id_period,
-          id_section: { [require('sequelize').Op.ne]: section.id_section }
-        }
-      });
-      if (conflict) {
-        return res.status(409).json({ message: 'El docente ya tiene asignada otra sección en el mismo horario y día.' });
+    const targetPeriod = id_period || section.id_period;
+    const targetSchedule = schedule_info || section.schedule_info;
+    const targetTeacher = id_teacher !== undefined ? id_teacher : section.id_teacher;
+    const targetClassroom = classroom !== undefined ? classroom : section.classroom;
+
+    if (id_teacher !== undefined && id_teacher !== null) {
+      const teacherPeriodCheck = await checkPeriodLocked(targetPeriod, { allowPlanning: false });
+      if (teacherPeriodCheck.locked) {
+        return res.status(400).json({
+          message: `No se pueden asignar ni modificar docentes en un período que no está activo (Estatus: ${teacherPeriodCheck.period?.period_status || 'Inactivo'}).`
+        });
       }
     }
 
-    if (classroom && schedule_info) {
-      const classroomConflict = await Section.findOne({
+    if (targetTeacher && targetSchedule) {
+      const teacherSections = await Section.findAll({
         where: {
-          classroom,
-          schedule_info,
-          id_period: id_period || section.id_period,
+          id_teacher: targetTeacher,
+          id_period: targetPeriod,
+          id_section: { [require('sequelize').Op.ne]: section.id_section }
+        }
+      });
+      const conflict = teacherSections.find(s => hasScheduleOverlap(s.schedule_info, targetSchedule));
+      if (conflict) {
+        return res.status(409).json({ message: `El docente ya tiene asignada la sección ${conflict.section_code} en un horario que choca (${conflict.schedule_info}).` });
+      }
+    }
+
+    if (targetClassroom && targetSchedule) {
+      const classroomSections = await Section.findAll({
+        where: {
+          classroom: targetClassroom,
+          id_period: targetPeriod,
           id_section: { [require('sequelize').Op.ne]: section.id_section }
         },
         include: [{ model: Subject, attributes: ['name_subject'] }]
       });
+      const classroomConflict = classroomSections.find(s => hasScheduleOverlap(s.schedule_info, targetSchedule));
       if (classroomConflict) {
         const subj = classroomConflict.Subject?.name_subject || 'otra asignatura';
         return res.status(409).json({
-          message: `El aula "${classroom}" ya está ocupada en este mismo horario (${schedule_info}) por la sección ${classroomConflict.section_code} de ${subj}.`
+          message: `El aula "${targetClassroom}" ya está ocupada en ese horario (${classroomConflict.schedule_info}) por la sección ${classroomConflict.section_code} de ${subj}.`
         });
       }
     }
