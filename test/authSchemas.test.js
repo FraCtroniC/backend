@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { changePasswordSchema, profileUpdateSchema } = require('../src/validators/domainSchemas');
+const { changePasswordSchema, profileUpdateSchema, userUpdateSchema } = require('../src/validators/domainSchemas');
 
 test('changePasswordSchema requires confirmPassword and matches newPassword', () => {
   const validResult = changePasswordSchema.safeParse({
@@ -45,4 +45,14 @@ test('profileUpdateSchema allows only editable profile fields and requires at le
   });
 
   assert.equal(forbiddenFieldResult.success, false);
+
+  const forbiddenBirthDateProfile = profileUpdateSchema.safeParse({
+    date_birth: '2000-01-01',
+  });
+  assert.equal(forbiddenBirthDateProfile.success, false);
+
+  const forbiddenBirthDateUser = userUpdateSchema.safeParse({
+    date_birth: '2000-01-01',
+  });
+  assert.equal(forbiddenBirthDateUser.success, false);
 });

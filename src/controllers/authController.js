@@ -501,7 +501,6 @@ async function profileUpdate(req, res, next) {
     const {
       email,
       phone,
-      date_birth,
       first_name,
       second_name,
       first_lastname,
@@ -516,7 +515,6 @@ async function profileUpdate(req, res, next) {
     await user.update({
       ...(email !== undefined ? { email } : {}),
       ...(phone !== undefined ? { phone } : {}),
-      ...(date_birth !== undefined ? { date_birth } : {}),
       ...(first_name !== undefined ? { first_name } : {}),
       ...(second_name !== undefined ? { second_name } : {}),
       ...(first_lastname !== undefined ? { first_lastname } : {}),

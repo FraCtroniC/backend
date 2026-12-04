@@ -136,7 +136,6 @@ const userUpdateSchema = z
     ...userBaseNameSchema,
     email: z.string().trim().max(100).email().optional().nullable(),
     phone: phoneSchema.optional(),
-    date_birth: optionalBirthDateSchema,
     status: userStatusSchema.optional(),
     career: z.string().trim().optional(),
     academic_grade: z.string().trim().optional(),
@@ -411,7 +410,6 @@ const profileUpdateSchema = z
     email: z.string().trim().max(100).email().optional(),
     ...userBaseNameSchema,
     phone: phoneSchema.optional(),
-    date_birth: optionalBirthDateSchema,
   })
   .strict()
   .transform(mapLegacyNameFields)

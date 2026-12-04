@@ -335,7 +335,6 @@ exports.update = async (req, res, next) => {
       second_lastname,
       email,
       phone,
-      date_birth,
       status,
       career,
       academic_grade,
@@ -360,7 +359,6 @@ exports.update = async (req, res, next) => {
       second_lastname,
       email, 
       phone,
-      date_birth,
       status 
     };
 
