@@ -16,19 +16,33 @@ exports.list = async (req, res, next) => {
   }
 };
 
-// 2. Obtener el período activo
+// 2. Obtener el período activo (prioriza el que tenga inscripciones abiertas si hay más de un régimen activo)
 exports.getActive = async (req, res, next) => {
   try {
-    const { type } = req.query;
+    const { type, all } = req.query;
     const where = { period_status: 'Activo' };
     if (type) {
       where.period_type = type;
     }
-    const activePeriod = await AcademicPeriod.findOne({ where });
-    if (!activePeriod) {
+
+    const activePeriods = await AcademicPeriod.findAll({
+      where,
+      order: [['start_date', 'DESC'], ['id_period', 'DESC']]
+    });
+
+    if (all === 'true') {
+      return res.json(activePeriods);
+    }
+
+    if (!activePeriods.length) {
       return res.status(404).json({ message: 'No hay un período académico activo' });
     }
-    return res.json(activePeriod);
+
+    const preferredPeriod =
+      activePeriods.find((p) => String(p.enrollment_status || '').trim().toLowerCase() === 'abierta') ||
+      activePeriods[0];
+
+    return res.json(preferredPeriod);
   } catch (err) {
     next(err);
   }

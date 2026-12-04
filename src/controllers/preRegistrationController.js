@@ -1,5 +1,5 @@
 const { randomBytes } = require('crypto');
-const { PreRegistration, User, Role, State, Municipality, Parish, Career, Semester, Student } = require('../models');
+const { PreRegistration, User, Role, State, Municipality, Parish, Career, Semester, Student, AcademicPeriod } = require('../models');
 const { sendEmail } = require('../services/emailService');
 const config = require('../config/env');
 const { hashPassword } = require('../services/passwordService');
@@ -129,7 +129,7 @@ exports.list = async (req, res, next) => {
         { model: State, attributes: ['id_state', 'name_state'] },
         { model: Municipality, attributes: ['id_municipality', 'name_municipality'] },
         { model: Parish, attributes: ['id_parish', 'name_parish'] },
-        { model: Career, attributes: ['id_career', 'name_career'] },
+        { model: Career, attributes: ['id_career', 'name_career', 'academic_regime'] },
         { model: Semester, attributes: ['id_semester', 'number_semester'] }
       ],
       order: [['created_at', 'DESC']],
@@ -156,7 +156,7 @@ exports.get = async (req, res, next) => {
         { model: State, attributes: ['id_state', 'name_state'] },
         { model: Municipality, attributes: ['id_municipality', 'name_municipality'] },
         { model: Parish, attributes: ['id_parish', 'name_parish'] },
-        { model: Career, attributes: ['id_career', 'name_career'] },
+        { model: Career, attributes: ['id_career', 'name_career', 'academic_regime'] },
         { model: Semester, attributes: ['id_semester', 'number_semester'] }
       ]
     });
@@ -171,6 +171,32 @@ exports.get = async (req, res, next) => {
 
 exports.create = async (req, res, next) => {
   try {
+    let selectedCareer = null;
+    if (req.body.id_career) {
+      selectedCareer = await Career.findByPk(req.body.id_career);
+      if (!selectedCareer) {
+        return res.status(404).json({ message: 'La carrera seleccionada no existe.' });
+      }
+      if (selectedCareer.is_active === false) {
+        return res.status(400).json({ message: `La carrera "${selectedCareer.name_career}" no está activa para preinscripción.` });
+      }
+
+      const careerRegime = selectedCareer.academic_regime || 'Semestral';
+      const openPeriodForRegime = await AcademicPeriod.findOne({
+        where: {
+          period_status: 'Activo',
+          enrollment_status: 'Abierta',
+          period_type: careerRegime,
+        },
+      });
+
+      if (!openPeriodForRegime) {
+        return res.status(400).json({
+          message: `Las inscripciones para carreras de régimen ${careerRegime} (${selectedCareer.name_career}) no están abiertas actualmente.`,
+        });
+      }
+    }
+
     const verificationCode = await generateVerificationCode();
     const item = await PreRegistration.create({
       ...req.body,
@@ -178,11 +204,9 @@ exports.create = async (req, res, next) => {
     });
 
     try {
-      let careerName = 'Carrera por definir';
-      if (item.id_career) {
-        const c = await Career.findByPk(item.id_career);
-        if (c) careerName = c.name_career;
-      }
+      const careerName = selectedCareer
+        ? `${selectedCareer.name_career} (${selectedCareer.academic_regime || 'Semestral'})`
+        : 'Carrera por definir';
       await logActivity(req, {
         action: 'CREATE',
         tableAffected: 'Preinscripción',
