@@ -714,6 +714,7 @@ const subjectPrerequisiteUpdateSchema = subjectPrerequisiteBaseSchema.refine((va
 });
 
 const gradeSchema = z.coerce.number().min(0).max(20);
+const contentSchema = z.string().trim().max(120).optional().nullable();
 
 const registrationDetailCreateSchema = z
   .object({
@@ -723,6 +724,10 @@ const registrationDetailCreateSchema = z
     corte_2: gradeSchema.optional(),
     corte_3: gradeSchema.optional(),
     corte_4: gradeSchema.optional(),
+    contenido_1: contentSchema,
+    contenido_2: contentSchema,
+    contenido_3: contentSchema,
+    contenido_4: contentSchema,
     recuperatorio: gradeSchema.optional(),
     final_note: gradeSchema.optional(),
     attendance_percentage: z.coerce.number().int().min(0).max(100).optional(),
@@ -737,6 +742,10 @@ const registrationDetailUpdateSchema = z
     corte_2: gradeSchema.optional(),
     corte_3: gradeSchema.optional(),
     corte_4: gradeSchema.optional(),
+    contenido_1: contentSchema,
+    contenido_2: contentSchema,
+    contenido_3: contentSchema,
+    contenido_4: contentSchema,
     recuperatorio: gradeSchema.optional(),
     final_note: gradeSchema.optional(),
     attendance_percentage: z.coerce.number().int().min(0).max(100).optional(),

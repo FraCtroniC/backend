@@ -311,8 +311,8 @@ async function login(req, res, next) {
     const user = await User.findOne({
       where: {
         [Op.or]: [
-          { email: identifier },
-          { username: identifier }
+          { email: { [Op.iLike]: identifier } },
+          { username: { [Op.iLike]: identifier } }
         ]
       },
       include: [
@@ -327,16 +327,25 @@ async function login(req, res, next) {
       ]
     });
     if (!user) {
-      return res.status(401).json({ message: 'Usuario no encontrado' });
+      return res.status(404).json({
+        code: 'USER_NOT_FOUND',
+        message: 'El usuario o correo electrónico ingresado no existe en el sistema.'
+      });
     }
 
     if (user.status && user.status !== 'Activo') {
-      return res.status(403).json({ message: 'El usuario no está activo' });
+      return res.status(403).json({
+        code: 'USER_INACTIVE',
+        message: `Tu cuenta se encuentra en estado "${user.status}". Contacta al administrador.`
+      });
     }
 
     const isValid = verifyPassword(password, user.password_hash);
     if (!isValid) {
-      return res.status(401).json({ message: 'Credenciales inválidas' });
+      return res.status(401).json({
+        code: 'INVALID_PASSWORD',
+        message: 'Contraseña incorrecta. Verifica tu clave e intenta nuevamente.'
+      });
     }
 
     return res.json(buildAuthResponse(user));

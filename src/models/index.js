@@ -24,6 +24,7 @@ const PreDocument = require('./pre_document')(sequelize, Sequelize.DataTypes);
 const Notification = require('./notification')(sequelize, Sequelize.DataTypes);
 const AcademicTitle = require('./academic_title')(sequelize, Sequelize.DataTypes);
 const Classroom = require('./classroom')(sequelize, Sequelize.DataTypes);
+const TeacherAvailability = require('./teacher_availability')(sequelize, Sequelize.DataTypes);
 
 // Associations (basic examples)
 Role.hasMany(User, { foreignKey: 'id_role' });
@@ -52,6 +53,12 @@ Section.belongsTo(Subject, { foreignKey: 'id_subject' });
 
 Teacher.hasMany(Section, { foreignKey: 'id_teacher' });
 Section.belongsTo(Teacher, { foreignKey: 'id_teacher' });
+
+Teacher.hasMany(TeacherAvailability, { foreignKey: 'id_teacher', onDelete: 'CASCADE' });
+TeacherAvailability.belongsTo(Teacher, { foreignKey: 'id_teacher' });
+
+AcademicPeriod.hasMany(TeacherAvailability, { foreignKey: 'id_period', onDelete: 'CASCADE' });
+TeacherAvailability.belongsTo(AcademicPeriod, { foreignKey: 'id_period' });
 
 AcademicPeriod.hasMany(Section, { foreignKey: 'id_period' });
 Section.belongsTo(AcademicPeriod, { foreignKey: 'id_period' });
@@ -140,4 +147,5 @@ module.exports = {
   Notification,
   AcademicTitle,
   Classroom,
+  TeacherAvailability,
 };

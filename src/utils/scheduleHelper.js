@@ -76,9 +76,77 @@ function hasScheduleOverlap(scheduleA, scheduleB) {
   return pA.start < pB.end && pA.end > pB.start;
 }
 
+/**
+ * Combina intervalos contiguos o solapados [{ start, end }] (en minutos).
+ */
+function mergeMinuteIntervals(intervals = []) {
+  if (!Array.isArray(intervals) || intervals.length === 0) return [];
+  const sorted = [...intervals]
+    .filter((iv) => Number.isFinite(iv.start) && Number.isFinite(iv.end) && iv.end > iv.start)
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const merged = [];
+  for (const iv of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && iv.start <= last.end) {
+      last.end = Math.max(last.end, iv.end);
+    } else {
+      merged.push({ start: iv.start, end: iv.end });
+    }
+  }
+  return merged;
+}
+
+/**
+ * Verifica si un horario de sección (ej. "Lunes 08:00 AM - 10:00 AM") está cubierto
+ * completamente por los bloques de disponibilidad de un docente.
+ * Si el docente no tiene bloques registrados (availabilityBlocks vacío), retorna hasAvailability: false, covered: true.
+ */
+function isScheduleWithinAvailability(scheduleStr, availabilityBlocks = []) {
+  if (!Array.isArray(availabilityBlocks) || availabilityBlocks.length === 0) {
+    return { hasAvailability: false, covered: true, uncoveredDays: [] };
+  }
+
+  const parsed = parseSchedule(scheduleStr);
+  if (!parsed || parsed.end <= parsed.start) {
+    return { hasAvailability: true, covered: true, uncoveredDays: [] };
+  }
+
+  const byDay = new Map();
+  availabilityBlocks.forEach((blk) => {
+    const day = normalizeDay(blk.day_of_week || blk.day || '');
+    const start = timeStringToMinutes(blk.start_time || blk.start || '');
+    const end = timeStringToMinutes(blk.end_time || blk.end || '');
+    if (!day || start === null || end === null || end <= start) return;
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push({ start, end });
+  });
+
+  if (byDay.size === 0) {
+    return { hasAvailability: false, covered: true, uncoveredDays: [] };
+  }
+
+  const uncoveredDays = [];
+  parsed.days.forEach((day) => {
+    const merged = mergeMinuteIntervals(byDay.get(day) || []);
+    const isCovered = merged.some((iv) => iv.start <= parsed.start && iv.end >= parsed.end);
+    if (!isCovered) {
+      uncoveredDays.push(day);
+    }
+  });
+
+  return {
+    hasAvailability: true,
+    covered: uncoveredDays.length === 0,
+    uncoveredDays
+  };
+}
+
 module.exports = {
   normalizeDay,
   timeStringToMinutes,
   parseSchedule,
-  hasScheduleOverlap
+  hasScheduleOverlap,
+  mergeMinuteIntervals,
+  isScheduleWithinAvailability
 };

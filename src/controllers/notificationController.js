@@ -73,6 +73,29 @@ const notificationController = {
     } catch (error) {
       next(error);
     }
+  },
+
+  // Limpiar todas las notificaciones del usuario (o solo leídas con ?only_read=true)
+  clearAll: async (req, res, next) => {
+    try {
+      const userId = req.auth.sub || req.auth.id || req.auth.id_user || req.auth.userId;
+      const onlyRead = String(req.query.only_read || '').toLowerCase() === 'true';
+      const where = { id_user: userId };
+      if (onlyRead) {
+        where.is_read = true;
+      }
+
+      const deletedCount = await Notification.destroy({ where });
+
+      res.json({
+        message: onlyRead
+          ? 'Notificaciones leídas eliminadas'
+          : 'Todas las notificaciones eliminadas',
+        deletedCount
+      });
+    } catch (error) {
+      next(error);
+    }
   }
 };
 

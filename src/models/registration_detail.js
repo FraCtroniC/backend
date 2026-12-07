@@ -29,6 +29,10 @@ module.exports = (sequelize, DataTypes) => {
     corte_2: { type: DataTypes.DECIMAL(4, 2), defaultValue: 0.00, field: 'redet_c2' },
     corte_3: { type: DataTypes.DECIMAL(4, 2), defaultValue: 0.00, field: 'redet_c3' },
     corte_4: { type: DataTypes.DECIMAL(4, 2), defaultValue: 0.00, field: 'redet_c4' },
+    contenido_1: { type: DataTypes.STRING(120), allowNull: true, defaultValue: '', field: 'redet_ct1' },
+    contenido_2: { type: DataTypes.STRING(120), allowNull: true, defaultValue: '', field: 'redet_ct2' },
+    contenido_3: { type: DataTypes.STRING(120), allowNull: true, defaultValue: '', field: 'redet_ct3' },
+    contenido_4: { type: DataTypes.STRING(120), allowNull: true, defaultValue: '', field: 'redet_ct4' },
     recuperatorio: { type: DataTypes.DECIMAL(4, 2), defaultValue: 0.00, field: 'redet_re' },
     final_note: { type: DataTypes.DECIMAL(4, 2), defaultValue: 0.00, field: 'redet_fn' },
     attendance_percentage: { 

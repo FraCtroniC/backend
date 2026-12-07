@@ -1,6 +1,7 @@
 /** Controlador REST de secciones. */
-const { Section, Career, Subject, Teacher, User, AcademicPeriod } = require('../models');
-const { hasScheduleOverlap } = require('../utils/scheduleHelper');
+const { Op } = require('sequelize');
+const { Section, Career, Subject, Teacher, User, AcademicPeriod, Pensum, PensumSubject, Semester, TeacherAvailability } = require('../models');
+const { hasScheduleOverlap, isScheduleWithinAvailability } = require('../utils/scheduleHelper');
 const { logActivity } = require('../utils/auditLogger');
 const NotificationService = require('../services/notificationService');
 const { checkSectionPeriodLocked, checkPeriodLocked } = require('../utils/periodLock');
@@ -13,6 +14,146 @@ const includeAssociations = [
   { model: AcademicPeriod },
   { model: Teacher, include: [{ model: User }] }
 ];
+
+/**
+ * Si el docente ya registró disponibilidad para el período indicado, verifica que el
+ * horario de la sección esté cubierto completamente; de lo contrario bloquea.
+ * Si el docente aún no tiene disponibilidad cargada en ese período (0 bloques), permite asignar.
+ */
+async function checkTeacherAvailabilityViolation({ idTeacher, idPeriod, scheduleInfo }) {
+  if (!idTeacher || !idPeriod || !scheduleInfo) return null;
+  const blocks = await TeacherAvailability.findAll({
+    where: { id_teacher: idTeacher, id_period: idPeriod }
+  });
+  if (!blocks || blocks.length === 0) return null;
+
+  const check = isScheduleWithinAvailability(scheduleInfo, blocks);
+  if (!check.covered) {
+    return {
+      message: `El docente seleccionado no tiene disponibilidad horaria registrada para el bloque ${scheduleInfo} en este período. Actualiza su disponibilidad o selecciona otro docente/horario.`
+    };
+  }
+  return null;
+}
+
+/**
+ * Valida que no exista ya otra sección con el mismo código (ej. Sección A)
+ * para la misma materia, carrera y período académico.
+ */
+async function findDuplicateSection({
+  idPeriod,
+  idCareer,
+  idSubject,
+  sectionCode,
+  excludeSectionId = null
+}) {
+  if (!idPeriod || !idCareer || !idSubject || !sectionCode) return null;
+
+  const normalizedCode = String(sectionCode).trim().toUpperCase();
+  const where = {
+    id_period: idPeriod,
+    id_career: idCareer,
+    id_subject: idSubject
+  };
+  if (excludeSectionId) {
+    where.id_section = { [Op.ne]: excludeSectionId };
+  }
+
+  const sameSubjectSections = await Section.findAll({
+    where,
+    include: [{ model: Subject, attributes: ['id_subject', 'name_subject'] }]
+  });
+
+  const duplicate = sameSubjectSections.find(
+    (s) => String(s.section_code || '').trim().toUpperCase() === normalizedCode
+  );
+  if (!duplicate) return null;
+
+  const subjName = duplicate.Subject?.name_subject || 'esta asignatura';
+  return {
+    duplicate,
+    message: `Ya existe la sección ${normalizedCode} de "${subjName}" en esta carrera y período académico. Selecciona otro código de sección (por ejemplo B) o edita la existente.`
+  };
+}
+
+/**
+ * Valida que dos materias de la misma carrera, mismo semestre y misma letra de sección
+ * (cohorte, ej. Semestre 1 - Sec. A) no se solapen en horario, sin importar el aula o edificio.
+ */
+async function findCohortScheduleConflict({
+  idPeriod,
+  idCareer,
+  idSubject,
+  sectionCode,
+  scheduleInfo,
+  excludeSectionId = null
+}) {
+  if (!idPeriod || !idCareer || !sectionCode || !scheduleInfo) return null;
+
+  const normalizedCode = String(sectionCode).trim().toUpperCase();
+  const where = {
+    id_period: idPeriod,
+    id_career: idCareer
+  };
+  if (excludeSectionId) {
+    where.id_section = { [Op.ne]: excludeSectionId };
+  }
+
+  const sameCareerSections = await Section.findAll({
+    where,
+    include: [{ model: Subject, attributes: ['id_subject', 'name_subject'] }]
+  });
+
+  const sameCohortCodeSections = sameCareerSections.filter(
+    (s) => String(s.section_code || '').trim().toUpperCase() === normalizedCode
+  );
+  if (sameCohortCodeSections.length === 0) return null;
+
+  const careerPensums = await Pensum.findAll({
+    where: { id_career: idCareer },
+    include: [
+      {
+        model: PensumSubject,
+        include: [{ model: Semester, attributes: ['id_semester', 'number_semester', 'name_semester'] }]
+      }
+    ],
+    order: [['is_active', 'DESC'], ['id_pensum', 'ASC']]
+  });
+
+  const activePensum = careerPensums[0] || null;
+  const subjectSemesterMap = new Map();
+  if (activePensum && Array.isArray(activePensum.PensumSubjects)) {
+    activePensum.PensumSubjects.forEach((ps) => {
+      if (ps.id_subject && ps.Semester) {
+        subjectSemesterMap.set(Number(ps.id_subject), {
+          number: Number(ps.Semester.number_semester),
+          name: ps.Semester.name_semester || `Semestre ${ps.Semester.number_semester}`
+        });
+      }
+    });
+  }
+
+  const targetSem = idSubject ? subjectSemesterMap.get(Number(idSubject)) : null;
+
+  const conflict = sameCohortCodeSections.find((s) => {
+    if (targetSem) {
+      const otherSem = subjectSemesterMap.get(Number(s.id_subject));
+      if (otherSem && otherSem.number !== targetSem.number) {
+        return false;
+      }
+    }
+    return hasScheduleOverlap(s.schedule_info, scheduleInfo);
+  });
+
+  if (!conflict) return null;
+
+  const subjName = conflict.Subject?.name_subject || 'otra asignatura';
+  const semLabel = targetSem ? targetSem.name : 'la misma carrera';
+  return {
+    conflict,
+    message: `Conflicto de horario en ${semLabel} (Sección ${normalizedCode}): "${subjName}" ya ocupa el bloque ${conflict.schedule_info}, por lo que no se puede programar otra materia de esa misma cohorte a la misma hora aunque sea en otra aula o edificio.`
+  };
+}
 
 // 1. Listar secciones (opcional: filtrar por id_period)
 exports.list = async (req, res, next) => {
@@ -78,6 +219,15 @@ exports.create = async (req, res, next) => {
       if (teacherConflict) {
         return res.status(409).json({ message: `El docente ya tiene asignada la sección ${teacherConflict.section_code} en un horario que choca (${teacherConflict.schedule_info}).` });
       }
+
+      const availabilityViolation = await checkTeacherAvailabilityViolation({
+        idTeacher: id_teacher,
+        idPeriod: id_period,
+        scheduleInfo: schedule_info
+      });
+      if (availabilityViolation) {
+        return res.status(409).json({ message: availabilityViolation.message });
+      }
     }
 
     if (classroom && schedule_info && id_period) {
@@ -92,6 +242,27 @@ exports.create = async (req, res, next) => {
           message: `El aula "${classroom}" ya está ocupada en ese horario (${classroomConflict.schedule_info}) por la sección ${classroomConflict.section_code} de ${subj}.`
         });
       }
+    }
+
+    const duplicateCheck = await findDuplicateSection({
+      idPeriod: id_period,
+      idCareer: id_career,
+      idSubject: id_subject,
+      sectionCode: section_code
+    });
+    if (duplicateCheck) {
+      return res.status(409).json({ message: duplicateCheck.message });
+    }
+
+    const cohortConflict = await findCohortScheduleConflict({
+      idPeriod: id_period,
+      idCareer: id_career,
+      idSubject: id_subject,
+      sectionCode: section_code,
+      scheduleInfo: schedule_info
+    });
+    if (cohortConflict) {
+      return res.status(409).json({ message: cohortConflict.message });
     }
 
     const newSection = await Section.create({ 
@@ -163,6 +334,9 @@ exports.update = async (req, res, next) => {
     const targetSchedule = schedule_info || section.schedule_info;
     const targetTeacher = id_teacher !== undefined ? id_teacher : section.id_teacher;
     const targetClassroom = classroom !== undefined ? classroom : section.classroom;
+    const targetCareer = id_career || section.id_career;
+    const targetSubject = id_subject || section.id_subject;
+    const targetSectionCode = section_code || section.section_code;
 
     if (id_teacher !== undefined && id_teacher !== null) {
       const teacherPeriodCheck = await checkPeriodLocked(targetPeriod, { allowPlanning: false });
@@ -185,6 +359,15 @@ exports.update = async (req, res, next) => {
       if (conflict) {
         return res.status(409).json({ message: `El docente ya tiene asignada la sección ${conflict.section_code} en un horario que choca (${conflict.schedule_info}).` });
       }
+
+      const availabilityViolation = await checkTeacherAvailabilityViolation({
+        idTeacher: targetTeacher,
+        idPeriod: targetPeriod,
+        scheduleInfo: targetSchedule
+      });
+      if (availabilityViolation) {
+        return res.status(409).json({ message: availabilityViolation.message });
+      }
     }
 
     if (targetClassroom && targetSchedule) {
@@ -192,7 +375,7 @@ exports.update = async (req, res, next) => {
         where: {
           classroom: targetClassroom,
           id_period: targetPeriod,
-          id_section: { [require('sequelize').Op.ne]: section.id_section }
+          id_section: { [Op.ne]: section.id_section }
         },
         include: [{ model: Subject, attributes: ['name_subject'] }]
       });
@@ -203,6 +386,29 @@ exports.update = async (req, res, next) => {
           message: `El aula "${targetClassroom}" ya está ocupada en ese horario (${classroomConflict.schedule_info}) por la sección ${classroomConflict.section_code} de ${subj}.`
         });
       }
+    }
+
+    const duplicateCheck = await findDuplicateSection({
+      idPeriod: targetPeriod,
+      idCareer: targetCareer,
+      idSubject: targetSubject,
+      sectionCode: targetSectionCode,
+      excludeSectionId: section.id_section
+    });
+    if (duplicateCheck) {
+      return res.status(409).json({ message: duplicateCheck.message });
+    }
+
+    const cohortConflict = await findCohortScheduleConflict({
+      idPeriod: targetPeriod,
+      idCareer: targetCareer,
+      idSubject: targetSubject,
+      sectionCode: targetSectionCode,
+      scheduleInfo: targetSchedule,
+      excludeSectionId: section.id_section
+    });
+    if (cohortConflict) {
+      return res.status(409).json({ message: cohortConflict.message });
     }
 
     await section.update({ 
