@@ -5,7 +5,7 @@
 
 const MODULE_PERMISSIONS = [
   // Módulos Administrativos
-  { id: 'admin:dashboard', label: 'Dashboard', category: 'Administración General', role: 'admin' },
+  { id: 'admin:dashboard', label: 'Panel Principal', category: 'Administración General', role: 'admin' },
   { id: 'admin:users', label: 'Usuarios', category: 'Administración General', role: 'admin' },
   { id: 'admin:periods', label: 'Períodos', category: 'Administración General', role: 'admin' },
   { id: 'admin:history', label: 'Historial', category: 'Administración General', role: 'admin' },
@@ -23,15 +23,15 @@ const MODULE_PERMISSIONS = [
   { id: 'admin:pre-registrations', label: 'Aspirantes', category: 'Control de Estudios', role: 'admin' },
 
   // Módulos Docentes
-  { id: 'teacher:dashboard', label: 'Dashboard', category: 'Docencia', role: 'teacher' },
+  { id: 'teacher:dashboard', label: 'Panel Principal', category: 'Docencia', role: 'teacher' },
   { id: 'teacher:subjects', label: 'Asignaturas Impartidas', category: 'Docencia', role: 'teacher' },
+  { id: 'teacher:availability', label: 'Mi Disponibilidad', category: 'Docencia', role: 'teacher' },
   { id: 'teacher:students', label: 'Estudiantes Inscritos', category: 'Docencia', role: 'teacher' },
   { id: 'teacher:records', label: 'Cerrar Actas', category: 'Docencia', role: 'teacher' },
   { id: 'teacher:history', label: 'Historial Impartido', category: 'Docencia', role: 'teacher' },
 
   // Módulos Estudiantes
-  { id: 'student:dashboard', label: 'Dashboard', category: 'Estudiantes', role: 'student' },
-  { id: 'student:profile', label: 'Datos Personales', category: 'Estudiantes', role: 'student' },
+  { id: 'student:dashboard', label: 'Panel Principal', category: 'Estudiantes', role: 'student' },
   { id: 'student:pensum', label: 'Pensum de Estudios', category: 'Estudiantes', role: 'student' },
   { id: 'student:enrollment', label: 'Inscripción de Materias', category: 'Estudiantes', role: 'student' },
   { id: 'student:schedule', label: 'Mi Horario', category: 'Estudiantes', role: 'student' },
